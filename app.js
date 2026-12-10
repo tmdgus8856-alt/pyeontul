@@ -18,6 +18,10 @@ const total = (p, n) => p.price * (n - (batch(p) ? Math.floor(n / (batch(p) + 1)
 const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
 const searchText = p => normalize([p.name, p.store, p.barcode || ''].join(' '));
 let data = [];
+let barcodeKeys = new Map();
+let photosByProduct = new Map();
+let productKeys = new WeakMap();
+const failedPhotos = new Set();
 let catalogError = false;
 let loading = true;
 let sources = {};
@@ -44,11 +48,103 @@ function chips(id, choices, key) {
   }).join('');
 }
 
+const makers = /^(?:롯데칠성|롯데제과|롯데웰푸드|롯데|칠성|cj제일제당|cj|동원f&b|동원|오리온|농심|빙그레|매일|남양|풀무원|해태|오뚜기|서울우유|삼양|코카콜라|코카)(?:\s*\)\s*|\s+)/;
+
+function productKey(name) {
+  let value = name.normalize('NFKC').toLowerCase().trim().replace(makers, '');
+  value = value.replace(/\(\s*(?:pet|페트|펫|캔|병|컵)\s*\)/g, '');
+  // Some beverage lists omit “ml” after the container and size.
+  if (/(?:사이다|콜라|탄산|스프라이트|환타)/.test(value)) {
+    value = value.replace(/((?:페트|펫|pet|캔)\s*\d{3,4})$/, '$1ml');
+  }
+  value = value.replace(/(?:페트|펫|pet|캔)(?=\s*\d+(?:\.\d+)?\s*(?:ml|l)(?![a-z]))/g, '');
+  value = value.replace(/(\d+(?:\.\d+)?\s*(?:ml|l))(?:\s*)(?:페트|펫|pet|캔)(?![a-z가-힣])/g, '$1');
+  let sized = false;
+  value = value.replace(/(\d+(?:\.\d+)?)\s*(kg|ml|mg|g|l|입|개|정|장|포)(?![a-z])/g, (_, amount, unitName) => {
+    sized = true;
+    const scale = {kg: [1000, 'g'], l: [1000, 'ml']}[unitName] || [1, unitName];
+    return `${Number(amount) * scale[0]}${scale[1]}`;
+  });
+  return sized ? value.replace(/[^\p{L}\p{N}.]/gu, '') : '';
+}
+
+function identity(p) {
+  return barcodeKeys.get(p.barcode) || productKeys.get(p) || (p.barcode ? `gtin:${p.barcode}` : '');
+}
+
+function packageKind(name) {
+  const match = normalize(name).match(/(페트|펫|pet|캔)(?=\d|\))/)
+    || normalize(name).match(/\d(?:ml|l)(페트|펫|pet|캔)/);
+  return match ? (match[1] === '캔' ? 'can' : 'bottle') : '';
+}
+
+function indexProducts(products) {
+  const keys = new Map();
+  productKeys = new WeakMap();
+  for (const p of products) {
+    const key = productKey(p.name);
+    productKeys.set(p, key);
+    if (p.barcode && key && !keys.has(p.barcode)) keys.set(p.barcode, key);
+  }
+  barcodeKeys = keys;
+  photosByProduct = new Map();
+  for (const p of products) {
+    const key = identity(p);
+    if (!key || !https(p.image)) continue;
+    if (!photosByProduct.has(key)) photosByProduct.set(key, []);
+    photosByProduct.get(key).push(p);
+  }
+}
+
+function recommendation(list) {
+  const result = [];
+  for (const eligible of [true, false]) {
+    const groups = stores.slice(1).map(store => list.filter(p => p.store === store && comparable(p) === eligible)
+      .sort((a, b) => Number(Boolean(b.image)) - Number(Boolean(a.image))));
+    for (let i = 0; i < Math.max(...groups.map(group => group.length)); i++) {
+      for (const group of groups) {
+        if (group[i]) result.push(group[i]);
+      }
+    }
+  }
+  return result;
+}
+
+function photoOptions(p) {
+  const kind = packageKind(p.name);
+  const others = (photosByProduct.get(identity(p)) || []).filter(candidate => {
+    const candidateKind = packageKind(candidate.name);
+    return candidate.store !== p.store && (!kind || !candidateKind || candidateKind === kind);
+  });
+  const unique = new Map();
+  for (const candidate of [p, ...others]) {
+    if (https(candidate.image) && !failedPhotos.has(candidate.image) && !unique.has(candidate.image)) {
+      unique.set(candidate.image, candidate);
+    }
+  }
+  return [...unique.values()];
+}
+
+function photoCredit(p, alternate = false) {
+  const label = p.imageStore || (alternate ? p.store : '');
+  if (!label) return '';
+  const link = https(p.imageSource || (alternate ? p.source : ''));
+  return `<br class="photo-credit"><span class="photo-credit">사진 · ${link
+    ? `<a href="${link}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`
+    : escape(label)}</span>`;
+}
+
 function renderComparison(matches) {
+  const box = el('compare');
+  box.hidden = !state.q || state.tab === 'saved';
+  if (box.hidden) {
+    box.innerHTML = '';
+    return;
+  }
   const groups = new Map();
   for (const p of matches.filter(comparable)) {
-    // A verified barcode wins. Without one, require the entire official name including pack size.
-    const key = p.barcode ? `gtin:${p.barcode}` : `name:${normalize(p.name)}`;
+    const key = identity(p);
+    if (!key) continue;
     if (!groups.has(key)) groups.set(key, new Map());
     const brands = groups.get(key);
     if (!brands.has(p.store) || total(p, state.qty) < total(brands.get(p.store), state.qty)) {
@@ -56,9 +152,6 @@ function renderComparison(matches) {
     }
   }
   const comparisons = [...groups.values()].filter(brands => brands.size > 1);
-  const box = el('compare');
-  box.hidden = !state.q;
-  if (box.hidden) return;
   box.innerHTML = `<strong>같은 상품 · ${state.qty}개 결제액</strong>`;
   if (!comparisons.length) {
     box.innerHTML += '<p>현재 행사 목록에서 브랜드 간 동일 상품이 확인되지 않았습니다.</p>';
@@ -106,8 +199,9 @@ async function loadPhotos() {
 
 function card(p) {
   const liked = saved.has(favoriteKey(p.id));
-  const image = https(p.image);
-  return `<article class="product"><div class="row"><span class="store">${escape(p.store)}</span>
+  const selectedPhoto = photoOptions(p)[0];
+  const image = https(selectedPhoto?.image);
+  return `<article class="product" data-product-id="${escape(p.id)}"><div class="row"><span class="store">${escape(p.store)}</span>
     <button class="heart" data-save="${escape(p.id)}" aria-label="${escape(p.name)} 찜하기" aria-pressed="${liked}">${liked ? '♥' : '♡'}</button></div>
     ${image ? `<div class="pack"><img src="${image}" alt="" loading="lazy" decoding="async"></div>` : ''}
     ${productThumbnail(p, image)}
@@ -118,25 +212,27 @@ function card(p) {
     <div class="meta">${p.start && p.end ? `${escape(p.start)} ~ ${escape(p.end)}<br>${escape(p.periodBasis)} · ` : '기간 미공개 · '}
     <a href="${https(p.source)}" target="_blank" rel="noopener noreferrer">${escape(p.sourceName || '공식 출처')}</a>
     ${p.priceSource ? `<br><a href="${https(p.priceSource)}" target="_blank" rel="noopener noreferrer">${escape(p.priceLabel)}</a>` : ''}
-    ${p.sourceChecked ? ` · 확인 ${escape(p.sourceChecked)}` : ''}${p.imageStore ? `<br class="photo-credit"><span class="photo-credit">사진 · ${p.imageSource
-      ? `<a href="${https(p.imageSource)}" target="_blank" rel="noopener noreferrer">${escape(p.imageStore)}</a>`
-      : escape(p.imageStore)}</span>` : ''}</div>
+    ${p.sourceChecked ? ` · 확인 ${escape(p.sourceChecked)}` : ''}
+    <span class="photo-source">${selectedPhoto ? photoCredit(selectedPhoto, selectedPhoto !== p) : ''}</span></div>
     </article>`;
 }
 
 function render() {
   chips('stores', stores, 'store');
   chips('promos', promos, 'promo');
-  const matches = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today)
-    && searchText(p).includes(state.q) && (state.tab === 'all' || saved.has(favoriteKey(p.id))));
+  const active = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today)
+    && (state.tab === 'all' || saved.has(favoriteKey(p.id))));
+  const queryKey = state.q ? productKey(el('query').value) : '';
+  const direct = active.filter(p => searchText(p).includes(state.q) || (queryKey && queryKey === identity(p)));
+  const keys = state.q ? new Set(direct.map(identity).filter(Boolean)) : new Set();
+  const matched = new Set(direct);
+  const matches = keys.size ? active.filter(p => matched.has(p) || keys.has(identity(p))) : direct;
   renderComparison(matches);
-  const list = matches.filter(p => (state.store === '전체' || p.store === state.store)
+  let list = matches.filter(p => (state.store === '전체' || p.store === state.store)
     && (state.promo === '전체' || p.promo === state.promo));
   const mathSort = calc => (a, b) =>
     (comparable(a) ? calc(a) : Infinity) - (comparable(b) ? calc(b) : Infinity);
-  if (state.store !== '전체' && state.sort === 'default') {
-    list.sort((a, b) => Number(Boolean(b.image)) - Number(Boolean(a.image)));
-  }
+  if (state.sort === 'default') list = recommendation(list);
   if (state.sort === 'total') list.sort(mathSort(p => total(p, state.qty)));
   if (state.sort === 'unit') list.sort(mathSort(unit));
   if (state.sort === 'price') list.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
@@ -157,7 +253,7 @@ function render() {
 async function load() {
   try {
     const [response, photos, prices] = await Promise.all([
-      fetch('./data/catalog.json.gz?v=0.5.7', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
+      fetch('./data/catalog.json.gz?v=0.5.8', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
     ]);
     if (!response.ok || !response.body) throw new Error(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -176,6 +272,7 @@ async function load() {
         ...(hasReference && {referencePrice: reference.price, priceSource: reference.source, priceLabel: reference.label}),
       };
     });
+    indexProducts(data);
     sources = catalog.sources;
     const freshness = {synced: '수집', partial: '일부 수집', secondary: '보조 출처', retained: '이전 확인 자료'};
     const current = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today));
@@ -227,12 +324,22 @@ document.addEventListener('click', event => {
   }
 });
 el('cards').addEventListener('error', event => {
-  if (event.target.tagName !== 'IMG') return;
-  const product = event.target.closest('.product');
-  event.target.closest('.pack')?.remove();
-  product?.querySelectorAll('.photo-credit').forEach(credit => credit.remove());
-  const thumbnail = product?.querySelector('.product-thumbnail');
-  if (thumbnail) thumbnail.hidden = false;
+  const image = event.target;
+  if (image.tagName !== 'IMG') return;
+  failedPhotos.add(image.src);
+  const card = image.closest('.product');
+  const product = data.find(p => p.id === card?.dataset.productId);
+  if (!product) return;
+  const next = photoOptions(product)[0];
+  const credit = card.querySelector('.photo-source');
+  if (next) {
+    credit.innerHTML = photoCredit(next, next !== product);
+    image.src = next.image;
+    return;
+  }
+  image.closest('.pack')?.remove();
+  credit.innerHTML = '';
+  card.querySelector('.product-thumbnail').hidden = false;
 }, true);
 el('query').addEventListener('input', event => {
   state.q = normalize(event.target.value);
