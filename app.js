@@ -15,6 +15,19 @@ const comparable = p => Number.isFinite(p.price) && p.price > 0 && !p.conditions
   && (batch(p) > 0 || p.promo === '할인');
 const unit = p => batch(p) ? p.price * batch(p) / (batch(p) + 1) : p.price;
 const total = (p, n) => p.price * (n - (batch(p) ? Math.floor(n / (batch(p) + 1)) : 0));
+function readComparisonLink(url) {
+  const query = (url.searchParams.get('q') || '').trim().slice(0, 100);
+  const qty = Number(url.searchParams.get('qty'));
+  return {query, qty: Number.isInteger(qty) && qty >= 1 && qty <= 12 ? qty : 1};
+}
+
+function comparisonLink(url, query, qty) {
+  const link = new URL(url.pathname, url.origin);
+  link.searchParams.set('q', query.trim());
+  link.searchParams.set('qty', qty);
+  return link.href;
+}
+
 const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
 const searchText = p => normalize([p.name, p.store, p.barcode || ''].join(' '));
 let data = [];
@@ -244,6 +257,7 @@ function render() {
   el('cards').innerHTML = list.length ? list.slice(0, state.limit).map(card).join('')
     : loading ? '' : `<div class="empty">${empty}</div>`;
   el('more').hidden = list.length <= state.limit;
+  el('share').hidden = !state.q || state.tab !== 'all' || !list.length;
   document.querySelectorAll('[data-tab]').forEach(button => {
     button.classList.toggle('active', button.dataset.tab === state.tab);
     button.setAttribute('aria-pressed', String(button.dataset.tab === state.tab));
@@ -253,7 +267,7 @@ function render() {
 async function load() {
   try {
     const [response, photos, prices] = await Promise.all([
-      fetch('./data/catalog.json.gz?v=0.5.8', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
+      fetch('./data/catalog.json.gz?v=0.5.9', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
     ]);
     if (!response.ok || !response.body) throw new Error(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -355,6 +369,22 @@ el('qty').addEventListener('change', event => {
   state.qty = Number(event.target.value);
   render();
 });
+el('share').addEventListener('click', async () => {
+  const url = comparisonLink(new URL(location.href), el('query').value, state.qty);
+  try {
+    if (navigator.share) await navigator.share({title: '편털 상품 가격 비교', url});
+    else {
+      await navigator.clipboard.writeText(url);
+      el('share-status').textContent = '비교 링크를 복사했어요.';
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    const copy = el('share-url');
+    copy.value = url;
+    el('share-dialog').showModal();
+    copy.select();
+  }
+});
 el('more').addEventListener('click', () => {
   state.limit += 32;
   render();
@@ -383,5 +413,10 @@ fetch('./sponsor.json').then(response => response.ok ? response.json() : null).t
   el('sponsor').hidden = false;
 }).catch(() => {});
 
+const initial = readComparisonLink(new URL(location.href));
+el('query').value = initial.query;
+el('qty').value = String(initial.qty);
+state.q = normalize(initial.query);
+state.qty = initial.qty;
 render();
 load();
