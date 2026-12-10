@@ -115,10 +115,13 @@ function render() {
 
 async function load() {
   try {
-    const response = await fetch('./data/catalog.json.gz', {cache: 'no-cache'});
+    const response = await fetch('./data/catalog.json.gz?v=0.4.3', {cache: 'no-cache'});
     if (!response.ok || !response.body) throw new Error(response.status);
-    const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
-    const catalog = await new Response(stream).json();
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
+    const catalog = gzip
+      ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
+      : JSON.parse(new TextDecoder().decode(bytes));
     data = catalog.products;
     sources = catalog.sources;
     const checked = new Intl.DateTimeFormat('ko-KR', {
@@ -128,7 +131,8 @@ async function load() {
       `<li><a href="${https(status.url)}" target="_blank" rel="noopener noreferrer">${escape(brand)}</a> · ${status.count
         ? `${status.state === 'partial' ? '일부 수집' : '수집'} ${status.count}건 · ${checked}` : '공식 목록 미연동'}</li>`
     ).join('');
-  } catch {
+  } catch (error) {
+    console.warn('Could not load the official catalog', error);
     data = [];
     catalogError = true;
   } finally {
