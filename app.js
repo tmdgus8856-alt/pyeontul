@@ -11,7 +11,8 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
 const https = value => typeof value === 'string' && value.startsWith('https://') ? escape(value) : '';
 const normalize = value => value.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 const batch = p => Number(/^([1-9])\+1$/.exec(p.promo)?.[1] || 0);
-const comparable = p => batch(p) > 0 || p.promo === '할인';
+const comparable = p => Number.isFinite(p.price) && p.price > 0 && !p.conditions
+  && (batch(p) > 0 || p.promo === '할인');
 const unit = p => batch(p) ? p.price * batch(p) / (batch(p) + 1) : p.price;
 const total = (p, n) => p.price * (n - (batch(p) ? Math.floor(n / (batch(p) + 1)) : 0));
 const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
@@ -67,7 +68,7 @@ function renderComparison(matches) {
     const sorted = [...brands.values()].sort((a, b) => total(a, state.qty) - total(b, state.qty));
     const best = total(sorted[0], state.qty);
     return `<details open><summary>${escape(sorted[0].name)}</summary><ul>${sorted.map(p =>
-      `<li class="${total(p, state.qty) === best ? 'winner' : ''}">${escape(p.store)} · ${won(total(p, state.qty))} · ${escape(p.promo)}</li>`
+      `<li class="${total(p, state.qty) === best ? 'winner' : ''}">${escape(p.store)} · ${won(total(p, state.qty))} · ${escape(p.promo)}${p.sourceKind === 'secondary' ? ' · 보조 출처' : ''}</li>`
     ).join('')}</ul></details>`;
   }).join('');
 }
@@ -79,11 +80,12 @@ function card(p) {
     <button class="heart" data-save="${escape(p.id)}" aria-label="${escape(p.name)} 찜하기" aria-pressed="${liked}">${liked ? '♥' : '♡'}</button></div>
     <div class="pack">${image ? `<img src="${image}" alt="" loading="lazy" decoding="async">` : '사진 미제공'}</div>
     <h3>${escape(p.name)}</h3><span class="promo">${escape(p.promo)}</span>
-    <div class="price">${won(p.price)}</div>${p.originalPrice > p.price ? `<del class="unit">${won(p.originalPrice)}</del>` : ''}
+    <div class="price">${p.price > 0 ? won(p.price) : '가격 미확인'}</div>${p.originalPrice > p.price ? `<del class="unit">${won(p.originalPrice)}</del>` : ''}
     ${comparable(p) ? `<div class="unit">행사 적용 개당 약 ${won(unit(p))}</div>
-    <div class="total">${state.qty}개 결제액 ${won(total(p, state.qty))}</div>` : `<div class="total">${escape(p.conditions || '행사 조건은 공식 페이지에서 확인')}</div>`}
+    <div class="total">${state.qty}개 결제액 ${won(total(p, state.qty))}</div>` : `<div class="total">${escape(p.conditions || '행사 조건은 출처에서 확인')}</div>`}
     <div class="meta">${p.start && p.end ? `${escape(p.start)} ~ ${escape(p.end)}<br>${escape(p.periodBasis)} · ` : '기간 미공개 · '}
-    <a href="${https(p.source)}" target="_blank" rel="noopener noreferrer">공식 출처</a></div></article>`;
+    <a href="${https(p.source)}" target="_blank" rel="noopener noreferrer">${escape(p.sourceName || '공식 출처')}</a>
+    ${p.sourceChecked ? ` · 확인 ${escape(p.sourceChecked)}` : ''}${p.imageStore ? `<br>사진 · ${escape(p.imageStore)}` : ''}</div></article>`;
 }
 
 function render() {
@@ -98,7 +100,7 @@ function render() {
     (comparable(a) ? calc(a) : Infinity) - (comparable(b) ? calc(b) : Infinity);
   if (state.sort === 'total') list.sort(mathSort(p => total(p, state.qty)));
   if (state.sort === 'unit') list.sort(mathSort(unit));
-  if (state.sort === 'price') list.sort((a, b) => a.price - b.price);
+  if (state.sort === 'price') list.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
   if (state.sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   el('count').textContent = loading ? '행사 불러오는 중' : `행사 상품 ${list.length.toLocaleString('ko-KR')}개`;
   const empty = catalogError ? '행사 정보를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.'
@@ -115,7 +117,7 @@ function render() {
 
 async function load() {
   try {
-    const response = await fetch('./data/catalog.json.gz?v=0.4.3', {cache: 'no-cache'});
+    const response = await fetch('./data/catalog.json.gz?v=0.5', {cache: 'no-cache'});
     if (!response.ok || !response.body) throw new Error(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
     const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
@@ -129,7 +131,7 @@ async function load() {
     }).format(new Date(catalog.checkedAt));
     el('sources').innerHTML = Object.entries(sources).map(([brand, status]) =>
       `<li><a href="${https(status.url)}" target="_blank" rel="noopener noreferrer">${escape(brand)}</a> · ${status.count
-        ? `${status.state === 'partial' ? '일부 수집' : '수집'} ${status.count}건 · ${checked}` : '공식 목록 미연동'}</li>`
+        ? `${status.state === 'secondary' ? '보조 출처' : status.state === 'partial' ? '일부 수집' : '수집'} ${status.count}건 · ${escape(status.sourceChecked || checked)}` : '공식 목록 미연동'}</li>`
     ).join('');
   } catch (error) {
     console.warn('Could not load the official catalog', error);

@@ -1,0 +1,76 @@
+"""Read current promotion facts from the public secondary listing."""
+import hashlib
+import re
+import unicodedata
+from collections import defaultdict
+from datetime import date
+
+ALTERNATIVES = {
+    "CU": "https://pyeondogam.com/promo/cu/",
+    "GS25": "https://pyeondogam.com/promo/gs25/",
+}
+PROMOTIONS = {"1+1", "2+1", "3+1", "할인"}
+
+
+def normalize(name):
+    return re.sub(r"[\s)]", "", unicodedata.normalize("NFKC", name).lower())
+
+
+def collect(store, today, fetch, official_rows):
+    url = ALTERNATIVES[store]
+    doc = fetch(url)
+    heading = doc.xpath("string(//h1)")
+    summaries = doc.xpath('//p[contains(.,"공식 기준")]/text()')
+    period = re.search(r"(\d+)월\s*(\d+)일\s*[~–]\s*(\d+)일", " ".join(summaries))
+    confirmed = re.search(r"\((\d+)월\s*(\d+)일 확인\)", " ".join(summaries))
+    if not period or not confirmed or f"{today.month}월" not in heading:
+        raise ValueError("Missing current promotion month or source verification date")
+    month, first, last = map(int, period.groups())
+    start, end = date(today.year, month, first), date(today.year, month, last)
+    verified = date(today.year, *map(int, confirmed.groups()))
+    if not start <= today <= end or not start <= verified <= today:
+        raise ValueError("Promotion period or verification date is out of range")
+
+    by_name = defaultdict(dict)
+    for product in official_rows:
+        if product.get("barcode"):
+            by_name[normalize(product["name"])][product["barcode"]] = product
+    rows = {}
+    items = doc.xpath('//li[contains(concat(" ",normalize-space(@class)," ")," pall-row ")]')
+    declared = re.search(r"([\d,]+)개", " ".join(summaries))
+    if not declared or len(items) != int(declared[1].replace(",", "")):
+        raise ValueError("Source row count does not match the displayed total")
+
+    for item in items:
+        name = item.xpath('string(.//*[contains(concat(" ",normalize-space(@class)," ")," pall-pname ")])').strip()
+        promo = item.get("data-t")
+        promo = "할인" if promo == "세일" else promo
+        conditions = item.xpath('string(.//*[contains(concat(" ",normalize-space(@class)," ")," pall-cond ")])').strip()
+        if not name or promo not in PROMOTIONS:
+            raise ValueError("Unknown product or promotion")
+        value = int(item.get("data-p") or 0)
+        price = value if value > 0 else None
+        # Reuse verified images and codes only when the full name and pack size match.
+        key = normalize(name)
+        matches = by_name[key]
+        match = next(iter(matches.values())) if len(matches) == 1 and re.search(r"\d+(?:ml|g|l|입|개)", key) else {}
+        code = hashlib.sha256(key.encode()).hexdigest()[:16]
+        terms = hashlib.sha256(conditions.encode()).hexdigest()[:8]
+        identifier = f"{store.lower()}:{code}:{promo}:{terms}"
+        row = {
+            "id": identifier, "store": store, "name": name, "promo": promo, "price": price,
+            "start": str(start), "end": str(end), "periodBasis": "공개 행사 목록",
+            "source": url, "sourceKind": "secondary", "sourceName": "편의점도감",
+            "sourceChecked": str(verified), "barcode": match.get("barcode"), "image": match.get("image"),
+            "imageStore": match.get("store") if match.get("image") else None,
+            "conditions": conditions or None,
+        }
+        if identifier in rows and rows[identifier]["price"] != price:
+            rows[identifier]["price"] = None
+        else:
+            rows[identifier] = row
+
+    return list(rows.values()), {
+        "url": url, "count": len(rows), "state": "secondary", "sourceName": "편의점도감",
+        "sourceChecked": str(verified),
+    }

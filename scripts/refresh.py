@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 from lxml import html
 
+from alternatives import ALTERNATIVES, collect
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
     "CU": "https://cu.bgfretail.com/event/plus.do?category=event&depth2=1",
@@ -206,11 +208,37 @@ def publish(now, rows, pages, seven, seven_complete):
         "products": rows + seven,
     }
     target = ROOT / "data" / "catalog.json.gz"
+    existing = json.loads(gzip.decompress(target.read_bytes())) if target.exists() else {}
+    add_alternatives(payload, now, fetch, existing)
+    write_catalog(target, payload)
+    print(f"Collected {len(rows)} promotions across {pages} official pages.")
+
+
+def add_alternatives(payload, now, fetch_page, existing):
+    official = [p for p in payload["products"] if p.get("sourceKind") != "secondary"]
+    payload["products"] = official[:]
+    for store in ALTERNATIVES:
+        try:
+            rows, status = collect(store, now.date(), fetch_page, official)
+        except (ValueError, OSError) as exc:
+            rows = [p for p in existing.get("products", [])
+                    if p["store"] == store and p.get("sourceKind") == "secondary"
+                    and p["start"] <= str(now.date()) <= p["end"]]
+            status = dict(existing.get("sources", {}).get(store, {}))
+            if rows:
+                status.update(state="secondary", count=len(rows))
+            else:
+                status = {"url": ALTERNATIVES[store], "state": "unavailable", "count": 0}
+            print(f"{store} alternate source: {exc}", flush=True)
+        payload["products"].extend(rows)
+        payload["sources"][store] = status
+
+
+def write_catalog(target, payload):
     temporary = target.with_suffix(".tmp")
     packed = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
     temporary.write_bytes(gzip.compress(packed, mtime=0))
     temporary.replace(target)
-    print(f"Collected {len(rows)} promotions across {pages} official pages.")
 
 
 if __name__ == "__main__":
