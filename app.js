@@ -117,7 +117,7 @@ function render() {
 
 async function load() {
   try {
-    const response = await fetch('./data/catalog.json.gz?v=0.5', {cache: 'no-cache'});
+    const response = await fetch('./data/catalog.json.gz?v=0.5.1', {cache: 'no-cache'});
     if (!response.ok || !response.body) throw new Error(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
     const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;

@@ -4,10 +4,16 @@ import re
 import unicodedata
 from collections import defaultdict
 from datetime import date
+from urllib.parse import urlsplit
 
 ALTERNATIVES = {
     "CU": "https://pyeondogam.com/promo/cu/",
     "GS25": "https://pyeondogam.com/promo/gs25/",
+}
+PHOTO_HOSTS = {
+    "www.7-eleven.co.kr": "세븐일레븐",
+    "static.7-elevenapp.co.kr": "세븐일레븐",
+    "msave.emart24.co.kr": "이마트24",
 }
 PROMOTIONS = {"1+1", "2+1", "3+1", "할인"}
 
@@ -54,6 +60,15 @@ def collect(store, today, fetch, official_rows):
         key = normalize(name)
         matches = by_name[key]
         match = next(iter(matches.values())) if len(matches) == 1 and re.search(r"\d+(?:ml|g|l|입|개)", key) else {}
+        image = match.get("image")
+        image_store = match.get("store") if image else None
+        if not image:
+            photos = item.xpath(".//img/@src")
+            if len(photos) == 1:
+                address = urlsplit(photos[0])
+                if address.scheme == "https" and address.netloc in PHOTO_HOSTS:
+                    image = photos[0]
+                    image_store = PHOTO_HOSTS[address.netloc]
         code = hashlib.sha256(key.encode()).hexdigest()[:16]
         terms = hashlib.sha256(conditions.encode()).hexdigest()[:8]
         identifier = f"{store.lower()}:{code}:{promo}:{terms}"
@@ -61,8 +76,8 @@ def collect(store, today, fetch, official_rows):
             "id": identifier, "store": store, "name": name, "promo": promo, "price": price,
             "start": str(start), "end": str(end), "periodBasis": "공개 행사 목록",
             "source": url, "sourceKind": "secondary", "sourceName": "편의점도감",
-            "sourceChecked": str(verified), "barcode": match.get("barcode"), "image": match.get("image"),
-            "imageStore": match.get("store") if match.get("image") else None,
+            "sourceChecked": str(verified), "barcode": match.get("barcode"), "image": image,
+            "imageStore": image_store,
             "conditions": conditions or None,
         }
         if identifier in rows and rows[identifier]["price"] != price:
