@@ -6,7 +6,7 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
@@ -209,9 +209,45 @@ def publish(now, rows, pages, seven, seven_complete):
     }
     target = ROOT / "data" / "catalog.json.gz"
     existing = json.loads(gzip.decompress(target.read_bytes())) if target.exists() else {}
+    if not seven:
+        retained = active_rows(existing, "세븐일레븐", now.date())
+        if retained:
+            status = existing["sources"]["세븐일레븐"]
+            payload["sources"]["세븐일레븐"] = {
+                **status, "count": len(retained), "state": "retained",
+                "sourceChecked": status.get("sourceChecked") or existing["checkedAt"][:10],
+            }
+            payload["products"].extend(retained)
     add_alternatives(payload, now, fetch, existing)
+    validate_catalog(payload, now.date())
     write_catalog(target, payload)
     print(f"Collected {len(rows)} promotions across {pages} official pages.")
+
+
+def active_rows(payload, store, day):
+    stamp = str(day)
+    return [p for p in payload.get("products", [])
+            if p["store"] == store and p["start"] <= stamp <= p["end"]]
+
+
+def validate_catalog(payload, day):
+    products = payload["products"]
+    ids = {p["id"] for p in products}
+    if not products or len(ids) != len(products):
+        raise ValueError("Empty catalog or duplicate product IDs")
+    if set(payload["sources"]) != set(SOURCES):
+        raise ValueError("Invalid source coverage")
+    for product in products:
+        start = date.fromisoformat(product["start"])
+        end = date.fromisoformat(product["end"])
+        price = product["price"]
+        if product["store"] not in SOURCES or not start <= day <= end:
+            raise ValueError(f"Outside the publication period: {product['id']}")
+        if price is not None and (type(price) is not int or price <= 0):
+            raise ValueError(f"Invalid price: {product['id']}")
+    for store, status in payload["sources"].items():
+        if status["count"] != len(active_rows(payload, store, day)):
+            raise ValueError(f"Source count mismatch: {store}")
 
 
 def add_alternatives(payload, now, fetch_page, existing):
@@ -221,12 +257,11 @@ def add_alternatives(payload, now, fetch_page, existing):
         try:
             rows, status = collect(store, now.date(), fetch_page, official)
         except (ValueError, OSError) as exc:
-            rows = [p for p in existing.get("products", [])
-                    if p["store"] == store and p.get("sourceKind") == "secondary"
-                    and p["start"] <= str(now.date()) <= p["end"]]
+            rows = [p for p in active_rows(existing, store, now.date())
+                    if p.get("sourceKind") == "secondary"]
             status = dict(existing.get("sources", {}).get(store, {}))
             if rows:
-                status.update(state="secondary", count=len(rows))
+                status.update(state="retained", count=len(rows))
             else:
                 status = {"url": ALTERNATIVES[store], "state": "unavailable", "count": 0}
             print(f"{store} alternate source: {exc}", flush=True)

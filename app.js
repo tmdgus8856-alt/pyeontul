@@ -157,7 +157,7 @@ function render() {
 async function load() {
   try {
     const [response, photos, prices] = await Promise.all([
-      fetch('./data/catalog.json.gz?v=0.5.5', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
+      fetch('./data/catalog.json.gz?v=0.5.6', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
     ]);
     if (!response.ok || !response.body) throw new Error(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -177,13 +177,17 @@ async function load() {
       };
     });
     sources = catalog.sources;
+    const freshness = {synced: '수집', partial: '일부 수집', secondary: '보조 출처', retained: '이전 확인 자료'};
+    const current = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today));
     const checked = new Intl.DateTimeFormat('ko-KR', {
       timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short',
     }).format(new Date(catalog.checkedAt));
-    el('sources').innerHTML = Object.entries(sources).map(([brand, status]) =>
-      `<li><a href="${https(status.url)}" target="_blank" rel="noopener noreferrer">${escape(brand)}</a> · ${status.count
-        ? `${status.state === 'secondary' ? '보조 출처' : status.state === 'partial' ? '일부 수집' : '수집'} ${status.count}건 · ${escape(status.sourceChecked || checked)}` : '공식 목록 미연동'}</li>`
-    ).join('');
+    el('sources').innerHTML = Object.entries(sources).map(([brand, status]) => {
+      const count = current.filter(p => p.store === brand).length;
+      return `<li><a href="${https(status.url)}" target="_blank" rel="noopener noreferrer">${escape(brand)}</a> · ${count
+        ? `${freshness[status.state] || '수집'} ${count}건 · ${escape(status.sourceChecked || checked)}`
+        : status.count ? '행사 기간 종료 · 새 목록 확인 중' : '목록 미연동'}</li>`;
+    }).join('');
   } catch (error) {
     console.warn('Could not load the official catalog', error);
     data = [];
