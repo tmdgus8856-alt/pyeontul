@@ -1,0 +1,41 @@
+name: Build iOS beta
+on:
+  push:
+    branches: [ios-beta]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build:mobile
+      - run: npx cap add ios
+      - name: Set app icon
+        run: sips -z 1024 1024 icon-512.png --out ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+      - name: Build iOS simulator app
+        run: |
+          xcodebuild -version
+          xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios-build CODE_SIGNING_ALLOWED=NO MARKETING_VERSION=0.6.0 build
+      - name: Verify iOS app bundle
+        run: |
+          app=ios-build/Build/Products/Debug-iphonesimulator/App.app
+          test -f "$app/public/index.html"
+          test -f "$app/public/sponsor.json"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = kr.pyeontul.app
+          ditto -c -k --keepParent "$app" pyeontul-ios-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pyeontul-ios-simulator
+          path: pyeontul-ios-simulator.zip
+          if-no-files-found: error
