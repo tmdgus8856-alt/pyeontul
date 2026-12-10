@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE = 'pyeontul-v059';
-const SHELL = ['./', './index.html', './app.js?v=0.5.9', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'pyeontul-v061';
+const SHELL = ['./', './index.html', './app.js?v=0.6.1', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
 });

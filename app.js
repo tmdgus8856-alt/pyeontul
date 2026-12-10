@@ -2,7 +2,7 @@
 
 const stores = ['전체', 'CU', 'GS25', '세븐일레븐', '이마트24'];
 const promos = ['전체', '1+1', '2+1', '3+1', '할인', '골라담기', '증정'];
-const state = {store: '전체', promo: '전체', tab: 'all', q: '', sort: 'default', qty: 1, limit: 32};
+const state = {store: '전체', promo: '전체', tab: 'home', q: '', sort: 'default', qty: 1, limit: 32};
 const el = id => document.getElementById(id);
 const won = value => Math.round(value).toLocaleString('ko-KR') + '원';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -231,6 +231,15 @@ function card(p) {
 }
 
 function render() {
+  const home = state.tab === 'home';
+  el('home').hidden = !home;
+  el('browse').hidden = home;
+  document.querySelectorAll('[data-tab]').forEach(button => {
+    const active = button.dataset.tab === state.tab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  if (home) return;
   chips('stores', stores, 'store');
   chips('promos', promos, 'promo');
   const active = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today)
@@ -258,10 +267,7 @@ function render() {
     : loading ? '' : `<div class="empty">${empty}</div>`;
   el('more').hidden = list.length <= state.limit;
   el('share').hidden = !state.q || state.tab !== 'all' || !list.length;
-  document.querySelectorAll('[data-tab]').forEach(button => {
-    button.classList.toggle('active', button.dataset.tab === state.tab);
-    button.setAttribute('aria-pressed', String(button.dataset.tab === state.tab));
-  });
+
 }
 
 async function load() {
@@ -314,7 +320,21 @@ async function load() {
 document.addEventListener('click', event => {
   const filter = event.target.closest('[data-filter]');
   const tab = event.target.closest('[data-tab]');
+  const search = event.target.closest('[data-quick-search]');
+  const store = event.target.closest('[data-home-store]');
+  const promo = event.target.closest('[data-home-promo]');
   const save = event.target.closest('[data-save]');
+  if (search || store || promo) {
+    state.tab = 'all';
+    state.store = store?.dataset.homeStore || '전체';
+    state.promo = promo?.dataset.homePromo || '전체';
+    state.q = el('query').value = '';
+    state.limit = 32;
+    render();
+    window.scrollTo(0, 0);
+    if (search) el('query').focus();
+    else document.querySelector('[data-tab="all"]').focus({preventScroll: true});
+  }
   if (filter) {
     const {filter: key, choice} = filter.dataset;
     state[key] = choice;
@@ -326,6 +346,7 @@ document.addEventListener('click', event => {
     state.tab = tab.dataset.tab;
     state.limit = 32;
     render();
+    window.scrollTo(0, 0);
   }
   if (save) {
     const productId = save.dataset.save;
@@ -417,6 +438,7 @@ const initial = readComparisonLink(new URL(location.href));
 el('query').value = initial.query;
 el('qty').value = String(initial.qty);
 state.q = normalize(initial.query);
+if (initial.query) state.tab = 'all';
 state.qty = initial.qty;
 render();
 load();
