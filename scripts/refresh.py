@@ -1,5 +1,6 @@
 """Refresh published promotion records from the official storefront."""
 import calendar
+import gzip
 import hashlib
 import json
 import re
@@ -204,9 +205,10 @@ def publish(now, rows, pages, seven, seven_complete):
         },
         "products": rows + seven,
     }
-    target = ROOT / "data" / "catalog.json"
+    target = ROOT / "data" / "catalog.json.gz"
     temporary = target.with_suffix(".tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    packed = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    temporary.write_bytes(gzip.compress(packed, mtime=0))
     temporary.replace(target)
     print(f"Collected {len(rows)} promotions across {pages} official pages.")
 

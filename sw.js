@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'pyeontul-v04';
+const CACHE = 'pyeontul-v04-2';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
@@ -17,7 +17,7 @@ self.addEventListener('fetch', event => {
   const scope = new URL(self.registration.scope);
   const path = url.pathname.slice(scope.pathname.length);
   if (!url.pathname.startsWith(scope.pathname)
-      || !(request.mode === 'navigate' || path === 'data/catalog.json' || SHELL.includes('./' + path))) return;
+      || !(request.mode === 'navigate' || path === 'data/catalog.json.gz' || SHELL.includes('./' + path))) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {

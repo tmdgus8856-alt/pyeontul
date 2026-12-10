@@ -22,9 +22,18 @@ let loading = true;
 let sources = {};
 let saved = new Set();
 let deferredInstall;
+const oldBarcodes = [
+  '8805684014235', '8806371360406', '8806371360413', '8806371360420',
+  '8806371360437', '8806371360611', '8806371360628', '1500000107055',
+  '1500000167448', '1500000219772', '1500000220365', '1500000220372',
+];
+const favoriteKey = id => {
+  const old = oldBarcodes[Number(id) - 1001];
+  return old ? `emart24:${old}` : String(id).split(':').slice(0, 2).join(':');
+};
 
 try {
-  saved = new Set(JSON.parse(localStorage.getItem('pyeontul-saved') || '[]').map(String));
+  saved = new Set(JSON.parse(localStorage.getItem('pyeontul-saved') || '[]').map(favoriteKey));
 } catch {}
 
 function chips(id, choices, key) {
@@ -64,7 +73,7 @@ function renderComparison(matches) {
 }
 
 function card(p) {
-  const liked = saved.has(p.id);
+  const liked = saved.has(favoriteKey(p.id));
   const image = https(p.image);
   return `<article class="product"><div class="row"><span class="store">${escape(p.store)}</span>
     <button class="heart" data-save="${escape(p.id)}" aria-label="${escape(p.name)} 찜하기" aria-pressed="${liked}">${liked ? '♥' : '♡'}</button></div>
@@ -81,7 +90,7 @@ function render() {
   chips('stores', stores, 'store');
   chips('promos', promos, 'promo');
   const matches = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today)
-    && searchText(p).includes(state.q) && (state.tab === 'all' || saved.has(p.id)));
+    && searchText(p).includes(state.q) && (state.tab === 'all' || saved.has(favoriteKey(p.id))));
   renderComparison(matches);
   const list = matches.filter(p => (state.store === '전체' || p.store === state.store)
     && (state.promo === '전체' || p.promo === state.promo));
@@ -106,9 +115,10 @@ function render() {
 
 async function load() {
   try {
-    const response = await fetch('./data/catalog.json', {cache: 'no-cache'});
-    if (!response.ok) throw new Error(response.status);
-    const catalog = await response.json();
+    const response = await fetch('./data/catalog.json.gz', {cache: 'no-cache'});
+    if (!response.ok || !response.body) throw new Error(response.status);
+    const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
+    const catalog = await new Response(stream).json();
     data = catalog.products;
     sources = catalog.sources;
     const checked = new Intl.DateTimeFormat('ko-KR', {
@@ -144,12 +154,13 @@ document.addEventListener('click', event => {
     render();
   }
   if (save) {
-    const id = save.dataset.save;
+    const productId = save.dataset.save;
+    const id = favoriteKey(productId);
     if (saved.has(id)) saved.delete(id);
     else saved.add(id);
     try { localStorage.setItem('pyeontul-saved', JSON.stringify([...saved])); } catch {}
     render();
-    document.querySelector(`[data-save="${CSS.escape(id)}"]`)?.focus({preventScroll: true});
+    document.querySelector(`[data-save="${CSS.escape(productId)}"]`)?.focus({preventScroll: true});
   }
 });
 el('cards').addEventListener('error', event => {
