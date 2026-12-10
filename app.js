@@ -134,6 +134,9 @@ function render() {
     && (state.promo === '전체' || p.promo === state.promo));
   const mathSort = calc => (a, b) =>
     (comparable(a) ? calc(a) : Infinity) - (comparable(b) ? calc(b) : Infinity);
+  if (state.store === 'GS25' && state.sort === 'default') {
+    list.sort((a, b) => Number(Boolean(b.image)) - Number(Boolean(a.image)));
+  }
   if (state.sort === 'total') list.sort(mathSort(p => total(p, state.qty)));
   if (state.sort === 'unit') list.sort(mathSort(unit));
   if (state.sort === 'price') list.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
@@ -154,7 +157,7 @@ function render() {
 async function load() {
   try {
     const [response, photos, prices] = await Promise.all([
-      fetch('./data/catalog.json.gz?v=0.5.4', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
+      fetch('./data/catalog.json.gz?v=0.5.5', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
     ]);
     if (!response.ok || !response.body) throw new Error(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
