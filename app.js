@@ -78,14 +78,14 @@ function card(p) {
   const image = https(p.image);
   return `<article class="product"><div class="row"><span class="store">${escape(p.store)}</span>
     <button class="heart" data-save="${escape(p.id)}" aria-label="${escape(p.name)} 찜하기" aria-pressed="${liked}">${liked ? '♥' : '♡'}</button></div>
-    <div class="pack">${image ? `<img src="${image}" alt="" loading="lazy" decoding="async">` : '사진 미제공'}</div>
+    ${image ? `<div class="pack"><img src="${image}" alt="" loading="lazy" decoding="async"></div>` : ''}
     <h3>${escape(p.name)}</h3><span class="promo">${escape(p.promo)}</span>
     <div class="price">${p.price > 0 ? won(p.price) : '가격 미확인'}</div>${p.originalPrice > p.price ? `<del class="unit">${won(p.originalPrice)}</del>` : ''}
     ${comparable(p) ? `<div class="unit">행사 적용 개당 약 ${won(unit(p))}</div>
     <div class="total">${state.qty}개 결제액 ${won(total(p, state.qty))}</div>` : `<div class="total">${escape(p.conditions || '행사 조건은 출처에서 확인')}</div>`}
     <div class="meta">${p.start && p.end ? `${escape(p.start)} ~ ${escape(p.end)}<br>${escape(p.periodBasis)} · ` : '기간 미공개 · '}
     <a href="${https(p.source)}" target="_blank" rel="noopener noreferrer">${escape(p.sourceName || '공식 출처')}</a>
-    ${p.sourceChecked ? ` · 확인 ${escape(p.sourceChecked)}` : ''}${p.imageStore ? `<br>사진 · ${escape(p.imageStore)}` : ''}</div></article>`;
+    ${p.sourceChecked ? ` · 확인 ${escape(p.sourceChecked)}` : ''}${p.imageStore ? `<br class="photo-credit"><span class="photo-credit">사진 · ${escape(p.imageStore)}</span>` : ''}</div></article>`;
 }
 
 function render() {
@@ -117,7 +117,7 @@ function render() {
 
 async function load() {
   try {
-    const response = await fetch('./data/catalog.json.gz?v=0.5.1', {cache: 'no-cache'});
+    const response = await fetch('./data/catalog.json.gz?v=0.5.2', {cache: 'no-cache'});
     if (!response.ok || !response.body) throw new Error(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
     const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
@@ -170,7 +170,10 @@ document.addEventListener('click', event => {
   }
 });
 el('cards').addEventListener('error', event => {
-  if (event.target.tagName === 'IMG') event.target.parentElement.textContent = '사진 준비 중';
+  if (event.target.tagName !== 'IMG') return;
+  const product = event.target.closest('.product');
+  event.target.closest('.pack')?.remove();
+  product?.querySelectorAll('.photo-credit').forEach(credit => credit.remove());
 }, true);
 el('query').addEventListener('input', event => {
   state.q = normalize(event.target.value);
