@@ -1,0 +1,14 @@
+{
+  "appId": "kr.pyeontul.app",
+  "appName": "편털",
+  "webDir": "dist-mobile",
+  "backgroundColor": "#101010",
+  "android": {
+    "backgroundColor": "#101010"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK"
+    }
+  }
+}

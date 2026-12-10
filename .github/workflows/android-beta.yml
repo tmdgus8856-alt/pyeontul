@@ -1,0 +1,44 @@
+name: Build Android beta
+on:
+  push:
+    branches: [android-beta]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pyeontul-android-beta
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build:mobile
+      - run: npx cap add android
+      - run: node scripts/prepare-android.mjs
+      - name: Assemble installable APK
+        working-directory: android
+        run: bash gradlew --no-daemon assembleDebug
+      - name: Verify package and APK signature
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk pyeontul-android-beta.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose pyeontul-android-beta.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging pyeontul-android-beta.apk | head -20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pyeontul-android-beta-apk
+          path: pyeontul-android-beta.apk
+          if-no-files-found: error

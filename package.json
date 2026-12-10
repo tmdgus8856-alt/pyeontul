@@ -1,0 +1,19 @@
+{
+  "name": "pyeontul-android",
+  "version": "0.6.0",
+  "private": true,
+  "scripts": {
+    "test": "node scripts/test_app.cjs",
+    "build:mobile": "node scripts/build-mobile.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

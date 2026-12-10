@@ -4,6 +4,27 @@ const stores = ['전체', 'CU', 'GS25', '세븐일레븐', '이마트24'];
 const promos = ['전체', '1+1', '2+1', '3+1', '할인', '골라담기', '증정'];
 const state = {store: '전체', promo: '전체', tab: 'all', q: '', sort: 'default', qty: 1, limit: 32};
 const el = id => document.getElementById(id);
+const publicApp = 'https://tmdgus8856-alt.github.io/pyeontul/';
+const nativeApp = globalThis.Capacitor?.isNativePlatform?.() === true;
+
+async function appData(path, decode) {
+  if (nativeApp) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const remote = await fetch(new URL(path, publicApp), {cache: 'no-cache', signal: controller.signal});
+      if (remote.ok) return {value: await decode(remote), bundled: false};
+    } catch {
+      // The bundled data keeps search available when offline.
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  const local = await fetch(path, {cache: 'no-cache'});
+  if (!local.ok) throw new Error(local.status);
+  return {value: await decode(local), bundled: nativeApp};
+}
+
 const won = value => Math.round(value).toLocaleString('ko-KR') + '원';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -189,8 +210,8 @@ function productThumbnail(product, hidden) {
 
 async function loadPrices() {
   try {
-    const response = await fetch('./data/prices.json', {cache: 'no-cache'});
-    return response.ok ? await response.json() : {};
+    const response = await appData('./data/prices.json', response => response.json());
+    return response.value;
   } catch {
     return {};
   }
@@ -198,9 +219,7 @@ async function loadPrices() {
 
 async function loadPhotos() {
   try {
-    const response = await fetch('./data/photos.json', {cache: 'no-cache'});
-    if (!response.ok) return new Map();
-    const entries = await response.json();
+    const {value: entries} = await appData('./data/photos.json', response => response.json());
     if (!Array.isArray(entries)) return new Map();
     return new Map(entries.filter(photo => photo && typeof photo.name === 'string'
       && stores.includes(photo.store) && https(photo.image) && https(photo.source)
@@ -266,15 +285,18 @@ function render() {
 
 async function load() {
   try {
-    const [response, photos, prices] = await Promise.all([
-      fetch('./data/catalog.json.gz?v=0.5.9', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
+    const [catalogResult, photos, prices] = await Promise.all([
+      appData('./data/catalog.json.gz?v=0.5.9', async response => {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
+        return gzip
+          ? new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
+          : JSON.parse(new TextDecoder().decode(bytes));
+      }),
+      loadPhotos(), loadPrices(),
     ]);
-    if (!response.ok || !response.body) throw new Error(response.status);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
-    const catalog = gzip
-      ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
-      : JSON.parse(new TextDecoder().decode(bytes));
+    const catalog = catalogResult.value;
+    el('offline-data').hidden = !catalogResult.bundled;
     data = catalog.products.map(product => {
       const photo = photos.get(`${product.store}:${normalize(product.name)}`);
       const reference = prices?.[product.id];
@@ -370,7 +392,7 @@ el('qty').addEventListener('change', event => {
   render();
 });
 el('share').addEventListener('click', async () => {
-  const url = comparisonLink(new URL(location.href), el('query').value, state.qty);
+  const url = comparisonLink(new URL(nativeApp ? publicApp : location.href), el('query').value, state.qty);
   try {
     if (navigator.share) await navigator.share({title: '편털 상품 가격 비교', url});
     else {
@@ -394,7 +416,7 @@ window.addEventListener('beforeinstallprompt', event => {
   deferredInstall = event;
 });
 window.addEventListener('appinstalled', () => { el('install').hidden = true; });
-el('install').hidden = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+el('install').hidden = nativeApp || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 el('install').addEventListener('click', async () => {
   if (!deferredInstall) {
     el('install-help').showModal();
@@ -404,7 +426,7 @@ el('install').addEventListener('click', async () => {
   deferredInstall = null;
   await prompt.prompt();
 });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.error);
+if (!nativeApp && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.error);
 
 // A vetted direct sponsor can be configured without injecting third-party scripts or changing rankings.
 fetch('./sponsor.json').then(response => response.ok ? response.json() : null).then(ad => {
@@ -413,6 +435,7 @@ fetch('./sponsor.json').then(response => response.ok ? response.json() : null).t
   el('sponsor').hidden = false;
 }).catch(() => {});
 
+if (nativeApp) document.body.classList.add('native-app');
 const initial = readComparisonLink(new URL(location.href));
 el('query').value = initial.query;
 el('qty').value = String(initial.qty);

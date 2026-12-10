@@ -28,3 +28,30 @@ assert.equal(new URL(url).searchParams.get('q'), '칠성사이다제로 500ml');
 assert.equal(run(`readComparisonLink(new URL(${JSON.stringify(url)})).qty`), 3);
 assert.equal(run("readComparisonLink(new URL('https://example.com/?qty=99')).qty"), 1);
 console.log('Product identity, offer math, conditional exclusions, recommendation and share links passed.');
+
+async function verifyMobileDataFallback() {
+  const calls = [];
+  const mobile = {
+    Intl, Date, URL, AbortController, setTimeout, clearTimeout,
+    Capacitor: {isNativePlatform: () => true},
+    fetch: async url => {
+      calls.push(String(url));
+      if (typeof url !== 'string') throw new Error('offline');
+      return {ok: true, json: async () => ({products: []})};
+    },
+  };
+  vm.createContext(mobile);
+  vm.runInContext(app.slice(0, app.indexOf('const won =')), mobile);
+  const result = await vm.runInContext("appData('./data/catalog.json.gz', response => response.json())", mobile);
+  assert.equal(result.bundled, true);
+  assert.deepEqual(calls, [
+    'https://tmdgus8856-alt.github.io/pyeontul/data/catalog.json.gz',
+    './data/catalog.json.gz',
+  ]);
+  console.log('Android online data address and offline fallback passed.');
+}
+
+verifyMobileDataFallback().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

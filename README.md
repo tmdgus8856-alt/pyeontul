@@ -24,3 +24,21 @@ python -m http.server 8000
 상품명과 용량을 구글 또는 네이버에서 검색합니다. 상품명, 맛, 용량, 묶음 수가 모두 일치하는 상품 페이지에서 사용할 수 있는 사진을 확인한 뒤 `data/photos.json`에 등록합니다.
 
 각 항목의 `store`와 `name`은 편털 카드에 표시되는 값입니다. `image`에는 HTTPS 이미지 주소, `source`에는 제품 상세 페이지 주소, `label`에는 사진 출처 이름을 입력합니다. 이 파일은 행사 데이터와 함께 배포되며 일일 행사 갱신과 별도로 유지됩니다.
+
+## 편털 Android 베타
+
+Android 프로젝트는 Capacitor에서 생성합니다. JDK 21, Node.js 22 이상, Android SDK 36이 필요합니다.
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run build:mobile
+npx cap add android
+node scripts/prepare-android.mjs
+cd android
+bash gradlew assembleDebug
+```
+
+이전에 생성한 Android 프로젝트를 다시 빌드할 때는 `npx cap add android` 대신 `npx cap sync android`를 사용합니다. APK는 `android/app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. GitHub Actions의 **Build Android beta**에서 검증된 테스트 APK를 내려받을 수 있습니다.
+
+앱이 열릴 때 공개 편털의 최신 행사 데이터를 가져옵니다. 접속이 실패하면 앱에 포함된 데이터에서 유효한 행사만 표시합니다. 비교 링크는 브라우저에서 열 수 있는 공개 편털 URL로 공유합니다.
