@@ -1,0 +1,201 @@
+'use strict';
+
+const stores = ['전체', 'CU', 'GS25', '세븐일레븐', '이마트24'];
+const promos = ['전체', '1+1', '2+1', '3+1', '할인', '골라담기', '증정'];
+const state = {store: '전체', promo: '전체', tab: 'all', q: '', sort: 'default', qty: 1, limit: 32};
+const el = id => document.getElementById(id);
+const won = value => Math.round(value).toLocaleString('ko-KR') + '원';
+const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[ch]);
+const https = value => typeof value === 'string' && value.startsWith('https://') ? escape(value) : '';
+const normalize = value => value.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+const batch = p => Number(/^([1-9])\+1$/.exec(p.promo)?.[1] || 0);
+const comparable = p => batch(p) > 0 || p.promo === '할인';
+const unit = p => batch(p) ? p.price * batch(p) / (batch(p) + 1) : p.price;
+const total = (p, n) => p.price * (n - (batch(p) ? Math.floor(n / (batch(p) + 1)) : 0));
+const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
+const searchText = p => normalize([p.name, p.store, p.barcode || ''].join(' '));
+let data = [];
+let catalogError = false;
+let loading = true;
+let sources = {};
+let saved = new Set();
+let deferredInstall;
+
+try {
+  saved = new Set(JSON.parse(localStorage.getItem('pyeontul-saved') || '[]').map(String));
+} catch {}
+
+function chips(id, choices, key) {
+  el(id).innerHTML = choices.map(choice => {
+    const active = state[key] === choice;
+    return `<button class="chip ${active ? 'active' : ''}" aria-pressed="${active}" data-filter="${key}" data-choice="${choice}">${choice}</button>`;
+  }).join('');
+}
+
+function renderComparison(matches) {
+  const groups = new Map();
+  for (const p of matches.filter(comparable)) {
+    // A verified barcode wins. Without one, require the entire official name including pack size.
+    const key = p.barcode ? `gtin:${p.barcode}` : `name:${normalize(p.name)}`;
+    if (!groups.has(key)) groups.set(key, new Map());
+    const brands = groups.get(key);
+    if (!brands.has(p.store) || total(p, state.qty) < total(brands.get(p.store), state.qty)) {
+      brands.set(p.store, p);
+    }
+  }
+  const comparisons = [...groups.values()].filter(brands => brands.size > 1);
+  const box = el('compare');
+  box.hidden = !state.q;
+  if (box.hidden) return;
+  box.innerHTML = `<strong>같은 상품 · ${state.qty}개 결제액</strong>`;
+  if (!comparisons.length) {
+    box.innerHTML += '<p>현재 행사 목록에서 브랜드 간 동일 상품이 확인되지 않았습니다.</p>';
+    return;
+  }
+  box.innerHTML += comparisons.map(brands => {
+    const sorted = [...brands.values()].sort((a, b) => total(a, state.qty) - total(b, state.qty));
+    const best = total(sorted[0], state.qty);
+    return `<details open><summary>${escape(sorted[0].name)}</summary><ul>${sorted.map(p =>
+      `<li class="${total(p, state.qty) === best ? 'winner' : ''}">${escape(p.store)} · ${won(total(p, state.qty))} · ${escape(p.promo)}</li>`
+    ).join('')}</ul></details>`;
+  }).join('');
+}
+
+function card(p) {
+  const liked = saved.has(p.id);
+  const image = https(p.image);
+  return `<article class="product"><div class="row"><span class="store">${escape(p.store)}</span>
+    <button class="heart" data-save="${escape(p.id)}" aria-label="${escape(p.name)} 찜하기" aria-pressed="${liked}">${liked ? '♥' : '♡'}</button></div>
+    <div class="pack">${image ? `<img src="${image}" alt="" loading="lazy" decoding="async">` : '사진 미제공'}</div>
+    <h3>${escape(p.name)}</h3><span class="promo">${escape(p.promo)}</span>
+    <div class="price">${won(p.price)}</div>${p.originalPrice > p.price ? `<del class="unit">${won(p.originalPrice)}</del>` : ''}
+    ${comparable(p) ? `<div class="unit">행사 적용 개당 약 ${won(unit(p))}</div>
+    <div class="total">${state.qty}개 결제액 ${won(total(p, state.qty))}</div>` : `<div class="total">${escape(p.conditions || '행사 조건은 공식 페이지에서 확인')}</div>`}
+    <div class="meta">${p.start && p.end ? `${escape(p.start)} ~ ${escape(p.end)}<br>${escape(p.periodBasis)} · ` : '기간 미공개 · '}
+    <a href="${https(p.source)}" target="_blank" rel="noopener noreferrer">공식 출처</a></div></article>`;
+}
+
+function render() {
+  chips('stores', stores, 'store');
+  chips('promos', promos, 'promo');
+  const matches = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today)
+    && searchText(p).includes(state.q) && (state.tab === 'all' || saved.has(p.id)));
+  renderComparison(matches);
+  const list = matches.filter(p => (state.store === '전체' || p.store === state.store)
+    && (state.promo === '전체' || p.promo === state.promo));
+  const mathSort = calc => (a, b) =>
+    (comparable(a) ? calc(a) : Infinity) - (comparable(b) ? calc(b) : Infinity);
+  if (state.sort === 'total') list.sort(mathSort(p => total(p, state.qty)));
+  if (state.sort === 'unit') list.sort(mathSort(unit));
+  if (state.sort === 'price') list.sort((a, b) => a.price - b.price);
+  if (state.sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  el('count').textContent = loading ? '행사 불러오는 중' : `행사 상품 ${list.length.toLocaleString('ko-KR')}개`;
+  const empty = catalogError ? '행사 정보를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.'
+    : sources[state.store]?.state === 'unavailable' ? '이 브랜드의 공식 행사 데이터는 아직 연결되지 않았습니다.'
+    : '해당하는 행사 상품이 없습니다.';
+  el('cards').innerHTML = list.length ? list.slice(0, state.limit).map(card).join('')
+    : loading ? '' : `<div class="empty">${empty}</div>`;
+  el('more').hidden = list.length <= state.limit;
+  document.querySelectorAll('[data-tab]').forEach(button => {
+    button.classList.toggle('active', button.dataset.tab === state.tab);
+    button.setAttribute('aria-pressed', String(button.dataset.tab === state.tab));
+  });
+}
+
+async function load() {
+  try {
+    const response = await fetch('./data/catalog.json', {cache: 'no-cache'});
+    if (!response.ok) throw new Error(response.status);
+    const catalog = await response.json();
+    data = catalog.products;
+    sources = catalog.sources;
+    const checked = new Intl.DateTimeFormat('ko-KR', {
+      timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short',
+    }).format(new Date(catalog.checkedAt));
+    el('sources').innerHTML = Object.entries(sources).map(([brand, status]) =>
+      `<li><a href="${https(status.url)}" target="_blank" rel="noopener noreferrer">${escape(brand)}</a> · ${status.count
+        ? `${status.state === 'partial' ? '일부 수집' : '수집'} ${status.count}건 · ${checked}` : '공식 목록 미연동'}</li>`
+    ).join('');
+  } catch {
+    data = [];
+    catalogError = true;
+  } finally {
+    loading = false;
+    render();
+  }
+}
+
+document.addEventListener('click', event => {
+  const filter = event.target.closest('[data-filter]');
+  const tab = event.target.closest('[data-tab]');
+  const save = event.target.closest('[data-save]');
+  if (filter) {
+    const {filter: key, choice} = filter.dataset;
+    state[key] = choice;
+    state.limit = 32;
+    render();
+    document.querySelector(`[data-filter="${key}"][data-choice="${choice}"]`)?.focus({preventScroll: true});
+  }
+  if (tab) {
+    state.tab = tab.dataset.tab;
+    state.limit = 32;
+    render();
+  }
+  if (save) {
+    const id = save.dataset.save;
+    if (saved.has(id)) saved.delete(id);
+    else saved.add(id);
+    try { localStorage.setItem('pyeontul-saved', JSON.stringify([...saved])); } catch {}
+    render();
+    document.querySelector(`[data-save="${CSS.escape(id)}"]`)?.focus({preventScroll: true});
+  }
+});
+el('cards').addEventListener('error', event => {
+  if (event.target.tagName === 'IMG') event.target.parentElement.textContent = '사진 준비 중';
+}, true);
+el('query').addEventListener('input', event => {
+  state.q = normalize(event.target.value);
+  state.limit = 32;
+  render();
+});
+el('sort').addEventListener('change', event => {
+  state.sort = event.target.value;
+  state.limit = 32;
+  render();
+});
+el('qty').addEventListener('change', event => {
+  state.qty = Number(event.target.value);
+  render();
+});
+el('more').addEventListener('click', () => {
+  state.limit += 32;
+  render();
+});
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  deferredInstall = event;
+});
+window.addEventListener('appinstalled', () => { el('install').hidden = true; });
+el('install').hidden = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+el('install').addEventListener('click', async () => {
+  if (!deferredInstall) {
+    el('install-help').showModal();
+    return;
+  }
+  const prompt = deferredInstall;
+  deferredInstall = null;
+  await prompt.prompt();
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.error);
+
+// A vetted direct sponsor can be configured without injecting third-party scripts or changing rankings.
+fetch('./sponsor.json').then(response => response.ok ? response.json() : null).then(ad => {
+  if (!ad?.enabled || !ad.label || !https(ad.url)) return;
+  el('sponsor').innerHTML = `<strong>광고</strong> · <a href="${https(ad.url)}" target="_blank" rel="sponsored noopener noreferrer">${escape(ad.label)}</a>`;
+  el('sponsor').hidden = false;
+}).catch(() => {});
+
+render();
+load();

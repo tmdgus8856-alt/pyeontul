@@ -1,0 +1,215 @@
+"""Refresh published promotion records from the official storefront."""
+import calendar
+import hashlib
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+from lxml import html
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = {
+    "CU": "https://cu.bgfretail.com/event/plus.do?category=event&depth2=1",
+    "GS25": "https://www.gsretail.com/brand/gs25",
+    "세븐일레븐": "https://www.7-eleven.co.kr/product/presentList.asp",
+    "이마트24": "https://emart24.co.kr/goods/event",
+}
+SEOUL = ZoneInfo("Asia/Seoul")
+
+
+def fetch(url):
+    for attempt in range(3):
+        try:
+            with urlopen(Request(url, headers={"User-Agent": "Pyeonteol catalog refresh"}), timeout=20) as response:
+                return html.fromstring(response.read().decode("utf-8"))
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def elements(node, cls, tag="*"):
+    return node.xpath(f'.//{tag}[contains(concat(" ",normalize-space(@class)," ")," {cls} ")]')
+
+
+def amount(node, cls):
+    matches = elements(node, cls)
+    return int(re.sub(r"\D", "", matches[0].text_content())) if matches else None
+
+
+def collect_emart(now, pool):
+    source = SOURCES["이마트24"]
+    end = now.date().replace(day=calendar.monthrange(now.year, now.month)[1])
+    url, rows, seen, page = source, {}, set(), 1
+    pending = {}
+    while url:
+        doc = pending.pop(page).result() if page in pending else fetch(url)
+        cards = elements(doc, "itemWrap")
+        if not cards:
+            raise ValueError(f"No promotion cards on page {page}")
+        page_ids = []
+        for card in cards:
+            name = elements(card, "itemtitle")[0].text_content().strip()
+            promo = re.sub(r"\s+", "", elements(card, "floatR")[0].text_content())
+            promo = {"세일": "할인"}.get(promo, promo)
+            price = amount(card, "price")
+            if not name or not price or promo not in {"1+1", "2+1", "3+1", "할인", "골라담기"}:
+                raise ValueError(f"Unexpected promotion on page {page}: {name} / {promo}")
+            images = card.xpath('.//div[@class="itemSpImg"]/img/@src')
+            image = urljoin(source, images[0]) if images else None
+            barcode = re.search(r"/(\d{13})\.[^.]+$", urlsplit(image or "").path)
+            sku = barcode[1] if barcode else hashlib.sha256(name.encode()).hexdigest()[:20]
+            identifier = f"emart24:{sku}:{promo}"
+            row = {
+                "id": identifier, "store": "이마트24", "name": name, "price": price,
+                "originalPrice": amount(card, "priceOff"), "promo": promo, "image": image,
+                "barcode": barcode[1] if barcode else None, "source": url,
+                "start": str(now.date().replace(day=1)), "end": str(end),
+                "periodBasis": "공식 월간 목록",
+            }
+            rows.setdefault(identifier, row)
+            page_ids.append(identifier)
+        signature = tuple(page_ids)
+        if signature in seen:
+            raise ValueError(f"Repeated promotion page {page}")
+        seen.add(signature)
+        for link in doc.xpath('//a[@href]/@href'):
+            address = urlsplit(link)
+            number = parse_qs(address.query).get("page", ["0"])[0]
+            if address.path != "/goods/event" or address.netloc or not number.isdigit():
+                continue
+            number = int(number)
+            if page < number <= page + 10 and number not in pending:
+                pending[number] = pool.submit(fetch, urljoin(source, link))
+        next_links = [link for node in elements(doc, "next") for link in node.xpath("./a/@href")
+                      if parse_qs(urlsplit(link).query).get("page") == [str(page + 1)]
+                      and urlsplit(urljoin(source, link)).netloc == urlsplit(source).netloc]
+        if not next_links:
+            higher_pages = [link for link in doc.xpath('//a[@href]/@href')
+                            if urlsplit(link).path == '/goods/event'
+                            and int(parse_qs(urlsplit(link).query).get("page", ["0"])[0]) > page]
+            if higher_pages:
+                raise ValueError(f"Missing next page after page {page}")
+            break
+        if page >= 500:
+            raise ValueError("Unexpectedly long pagination")
+        url = urljoin(source, next_links[0])
+        page += 1
+        print(f"Fetching page {page}", flush=True)
+        time.sleep(.25)
+    return list(rows.values()), page
+
+
+def collect_seven(now):
+    source = SOURCES["세븐일레븐"]
+    end = now.date().replace(day=calendar.monthrange(now.year, now.month)[1])
+    rows, complete = {}, True
+
+    def add(doc, tab, promo, url):
+        count = 0
+        for picture in elements(doc, "pic_product"):
+            names = elements(picture, "name")
+            price_node = elements(picture, "price")
+            image_paths = picture.xpath("./img/@src")
+            if not names or not price_node or not image_paths:
+                continue
+            values = [int(value.replace(",", "")) for value in
+                      re.findall(r"\d[\d,]*", price_node[0].text_content())]
+            link = picture.xpath('ancestor::a[contains(@href,"fncGoView")][1]/@href') or picture.xpath('ancestor::li[1]/a[contains(@href,"fncGoView")]/@href')
+            code = re.search(r"fncGoView\('([^']+)'\)", link[0]) if link else None
+            if not values or not code:
+                continue
+            name = names[0].text_content().strip()
+            image = urljoin(source, image_paths[0])
+            sku = re.search(r"/(\d{7})/(\d{6})\.", urlsplit(image or "").path)
+            gift_names = picture.getparent().getparent().xpath(
+                './a[contains(@href,"fncGoViewPre")]//div[@class="name"]/text()'
+            ) if tab == 3 else []
+            variant = hashlib.sha256("".join(gift_names).encode()).hexdigest()[:8] if gift_names else ""
+            identifier = f"seven:{code[1]}:{tab}:{variant}"
+            rows[identifier] = {
+                "id": identifier, "store": "세븐일레븐", "name": name,
+                "price": min(values), "originalPrice": max(values) if len(values) > 1 else None,
+                "promo": promo, "image": image, "barcode": "".join(sku.groups()) if sku else None,
+                "conditions": "증정 " + ", ".join(gift_names) if gift_names else None,
+                "source": url, "start": str(now.date().replace(day=1)), "end": str(end),
+                "periodBasis": "공식 월간 목록",
+            }
+            count += 1
+        return count
+
+    for tab, promo in enumerate(("1+1", "2+1", "증정", "할인"), 1):
+        url = f"{source}?ptab={tab}"
+        try:
+            doc = fetch(url)
+            counts = re.search(r'intTotalCount\s*=\s*"(\d+)"', "".join(doc.xpath("//script/text()")))
+            if not counts:
+                raise ValueError(f"Missing official total for tab {tab}")
+            listed = int(counts[1])
+            first = doc.xpath('//*[@id="listUl"]')
+            count = add(first[0], tab, promo, url) if first else 0
+            if count < listed:
+                page_size = 3 if tab == 3 else 10
+                last = 1 + (listed - count + page_size - 1) // page_size
+
+                def get_page(page):
+                    query = urlencode({
+                        "intPageSize": page_size, "intCurrPage": page, "pTab": tab,
+                        "cateCd1": "", "cateCd2": "", "cateCd3": "",
+                    })
+                    return fetch(urljoin(url, "listMoreAjax.asp") + "?" + query)
+
+                initial = len(rows)
+                failures = 0
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    requests = [pool.submit(get_page, page) for page in range(2, last + 1)]
+                    for request in requests:
+                        try:
+                            add(request.result(), tab, promo, url)
+                        except (ValueError, OSError):
+                            failures += 1
+                count += len(rows) - initial
+                complete = complete and count >= listed and not failures
+            print(f"Seven tab {tab}: {count} of {listed} official rows", flush=True)
+        except (ValueError, OSError) as exc:
+            complete = False
+            print(f"Seven tab {tab}: {exc}", flush=True)
+    return list(rows.values()), complete
+
+
+def main():
+    now = datetime.now(SEOUL)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        seven_job = pool.submit(collect_seven, now)
+        rows, pages = collect_emart(now, pool)
+        seven, seven_complete = seven_job.result()
+    publish(now, rows, pages, seven, seven_complete)
+
+
+def publish(now, rows, pages, seven, seven_complete):
+    counts = {"이마트24": len(rows), "세븐일레븐": len(seven)}
+    states = {"이마트24": "synced", "세븐일레븐": "synced" if seven_complete else "partial"}
+    payload = {
+        "checkedAt": now.isoformat(timespec="seconds"),
+        "sources": {
+            store: {"url": url, "count": counts.get(store, 0),
+                    "state": states.get(store, "unavailable") if counts.get(store) else "unavailable"}
+            for store, url in SOURCES.items()
+        },
+        "products": rows + seven,
+    }
+    target = ROOT / "data" / "catalog.json"
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    temporary.replace(target)
+    print(f"Collected {len(rows)} promotions across {pages} official pages.")
+
+
+if __name__ == "__main__":
+    main()
