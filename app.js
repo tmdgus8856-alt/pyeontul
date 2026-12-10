@@ -73,13 +73,21 @@ function renderComparison(matches) {
   }).join('');
 }
 
-function photoLookup(p, hasPhoto) {
-  const query = encodeURIComponent(`${p.name} ${p.barcode || p.store}`);
-  return `<details class="photo-lookup meta" ${hasPhoto ? 'hidden' : ''}>
-    <summary>상품 사진 검색</summary>
-    <a href="https://www.google.com/search?tbm=isch&amp;q=${query}" target="_blank" rel="noopener noreferrer">구글 이미지</a> ·
-    <a href="https://search.naver.com/search.naver?where=image&amp;query=${query}" target="_blank" rel="noopener noreferrer">네이버 이미지</a>
-  </details>`;
+function productThumbnail(product, hidden) {
+  return `<div class="pack product-thumbnail" ${hidden ? 'hidden' : ''} aria-hidden="true">
+    <span class="thumbnail-brand">${escape(product.store)}</span>
+    <strong>${escape(product.name)}</strong>
+    <span class="thumbnail-promo">${escape(product.promo)}</span>
+  </div>`;
+}
+
+async function loadPrices() {
+  try {
+    const response = await fetch('./data/prices.json', {cache: 'no-cache'});
+    return response.ok ? await response.json() : {};
+  } catch {
+    return {};
+  }
 }
 
 async function loadPhotos() {
@@ -102,16 +110,18 @@ function card(p) {
   return `<article class="product"><div class="row"><span class="store">${escape(p.store)}</span>
     <button class="heart" data-save="${escape(p.id)}" aria-label="${escape(p.name)} 찜하기" aria-pressed="${liked}">${liked ? '♥' : '♡'}</button></div>
     ${image ? `<div class="pack"><img src="${image}" alt="" loading="lazy" decoding="async"></div>` : ''}
+    ${productThumbnail(p, image)}
     <h3>${escape(p.name)}</h3><span class="promo">${escape(p.promo)}</span>
-    <div class="price">${p.price > 0 ? won(p.price) : '가격 미확인'}</div>${p.originalPrice > p.price ? `<del class="unit">${won(p.originalPrice)}</del>` : ''}
+    <div class="price">${p.price > 0 ? won(p.price) : p.referencePrice ? won(p.referencePrice) + ' 참고가' : '매장 가격 확인'}</div>${p.originalPrice > p.price ? `<del class="unit">${won(p.originalPrice)}</del>` : ''}
     ${comparable(p) ? `<div class="unit">행사 적용 개당 약 ${won(unit(p))}</div>
     <div class="total">${state.qty}개 결제액 ${won(total(p, state.qty))}</div>` : `<div class="total">${escape(p.conditions || '행사 조건은 출처에서 확인')}</div>`}
     <div class="meta">${p.start && p.end ? `${escape(p.start)} ~ ${escape(p.end)}<br>${escape(p.periodBasis)} · ` : '기간 미공개 · '}
     <a href="${https(p.source)}" target="_blank" rel="noopener noreferrer">${escape(p.sourceName || '공식 출처')}</a>
+    ${p.priceSource ? `<br><a href="${https(p.priceSource)}" target="_blank" rel="noopener noreferrer">${escape(p.priceLabel)}</a>` : ''}
     ${p.sourceChecked ? ` · 확인 ${escape(p.sourceChecked)}` : ''}${p.imageStore ? `<br class="photo-credit"><span class="photo-credit">사진 · ${p.imageSource
       ? `<a href="${https(p.imageSource)}" target="_blank" rel="noopener noreferrer">${escape(p.imageStore)}</a>`
       : escape(p.imageStore)}</span>` : ''}</div>
-    ${photoLookup(p, image)}</article>`;
+    </article>`;
 }
 
 function render() {
@@ -143,8 +153,8 @@ function render() {
 
 async function load() {
   try {
-    const [response, photos] = await Promise.all([
-      fetch('./data/catalog.json.gz?v=0.5.3', {cache: 'no-cache'}), loadPhotos(),
+    const [response, photos, prices] = await Promise.all([
+      fetch('./data/catalog.json.gz?v=0.5.4', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
     ]);
     if (!response.ok || !response.body) throw new Error(response.status);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -154,8 +164,13 @@ async function load() {
       : JSON.parse(new TextDecoder().decode(bytes));
     data = catalog.products.map(product => {
       const photo = photos.get(`${product.store}:${normalize(product.name)}`);
-      return !photo ? product : {
-        ...product, image: photo.image, imageSource: photo.source, imageStore: photo.label,
+      const reference = prices?.[product.id];
+      const hasReference = !product.price && reference?.month === product.start?.slice(0, 7)
+        && Number.isInteger(reference.price) && reference.price > 0 && https(reference.source);
+      return {
+        ...product,
+        ...(photo && {image: photo.image, imageSource: photo.source, imageStore: photo.label}),
+        ...(hasReference && {referencePrice: reference.price, priceSource: reference.source, priceLabel: reference.label}),
       };
     });
     sources = catalog.sources;
@@ -207,8 +222,8 @@ el('cards').addEventListener('error', event => {
   const product = event.target.closest('.product');
   event.target.closest('.pack')?.remove();
   product?.querySelectorAll('.photo-credit').forEach(credit => credit.remove());
-  const lookup = product?.querySelector('.photo-lookup');
-  if (lookup) lookup.hidden = false;
+  const thumbnail = product?.querySelector('.product-thumbnail');
+  if (thumbnail) thumbnail.hidden = false;
 }, true);
 el('query').addEventListener('input', event => {
   state.q = normalize(event.target.value);

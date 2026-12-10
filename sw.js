@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE = 'pyeontul-v053';
-const SHELL = ['./', './index.html', './app.js?v=0.5.3', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'pyeontul-v054';
+const SHELL = ['./', './index.html', './app.js?v=0.5.4', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
 });
@@ -17,7 +17,7 @@ self.addEventListener('fetch', event => {
   const scope = new URL(self.registration.scope);
   const path = url.pathname.slice(scope.pathname.length);
   if (!url.pathname.startsWith(scope.pathname)
-      || !(request.mode === 'navigate' || ['data/catalog.json.gz', 'data/photos.json'].includes(path) || SHELL.includes('./' + path + url.search))) return;
+      || !(request.mode === 'navigate' || ['data/catalog.json.gz', 'data/photos.json', 'data/prices.json'].includes(path) || SHELL.includes('./' + path + url.search))) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
