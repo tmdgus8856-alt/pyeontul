@@ -1,6 +1,11 @@
 import gzip
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import refresh
 from datetime import date, datetime, timedelta
 
 from refresh import ALTERNATIVES, ROOT, SEOUL, active_rows, add_alternatives, validate_catalog
@@ -32,6 +37,27 @@ class CatalogTest(unittest.TestCase):
             expected = "retained" if day == self.day else "unavailable"
             for store in ALTERNATIVES:
                 self.assertEqual(payload["sources"][store]["state"], expected)
+
+    def test_emart_outage_keeps_only_in_period_snapshot(self):
+        for day in (self.day, self.after_expiry):
+            with TemporaryDirectory() as directory:
+                root = Path(directory)
+                target = root / "data/catalog.json.gz"
+                target.parent.mkdir()
+                target.write_bytes(gzip.compress(json.dumps(self.baseline).encode()))
+                now = datetime(day.year, day.month, day.day, tzinfo=SEOUL)
+                with patch.object(refresh, "ROOT", root), patch.object(refresh, "add_alternatives"):
+                    if day == self.day:
+                        refresh.publish(now, [], 0, [], False)
+                        result = json.loads(gzip.decompress(target.read_bytes()))
+                        status = result["sources"]["이마트24"]
+                        self.assertEqual(status["state"], "retained")
+                        self.assertEqual(status["count"], len(active_rows(self.baseline, "이마트24", day)))
+                        self.assertTrue(status["sourceChecked"])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Empty catalog"):
+                            refresh.publish(now, [], 0, [], False)
+                        self.assertEqual(json.loads(gzip.decompress(target.read_bytes())), self.baseline)
 
 
 if __name__ == "__main__":

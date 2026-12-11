@@ -190,7 +190,11 @@ def main():
     now = datetime.now(SEOUL)
     with ThreadPoolExecutor(max_workers=5) as pool:
         seven_job = pool.submit(collect_seven, now)
-        rows, pages = collect_emart(now, pool)
+        try:
+            rows, pages = collect_emart(now, pool)
+        except (ValueError, OSError, IndexError) as exc:
+            print(f"이마트24 official source: {exc}", flush=True)
+            rows, pages = [], 0
         seven, seven_complete = seven_job.result()
     publish(now, rows, pages, seven, seven_complete)
 
@@ -209,11 +213,13 @@ def publish(now, rows, pages, seven, seven_complete):
     }
     target = ROOT / "data" / "catalog.json.gz"
     existing = json.loads(gzip.decompress(target.read_bytes())) if target.exists() else {}
-    if not seven:
-        retained = active_rows(existing, "세븐일레븐", now.date())
+    for store, fresh in (("이마트24", rows), ("세븐일레븐", seven)):
+        if fresh:
+            continue
+        retained = active_rows(existing, store, now.date())
         if retained:
-            status = existing["sources"]["세븐일레븐"]
-            payload["sources"]["세븐일레븐"] = {
+            status = existing["sources"][store]
+            payload["sources"][store] = {
                 **status, "count": len(retained), "state": "retained",
                 "sourceChecked": status.get("sourceChecked") or existing["checkedAt"][:10],
             }
