@@ -59,6 +59,19 @@ class CatalogTest(unittest.TestCase):
                             refresh.publish(now, [], 0, [], False)
                         self.assertEqual(json.loads(gzip.decompress(target.read_bytes())), self.baseline)
 
+    def test_prefers_newer_valid_published_baseline(self):
+        checked = datetime.fromisoformat(self.baseline["checkedAt"])
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "repo.gz"
+            live = Path(directory) / "live.gz"
+            refresh.write_catalog(target, self.baseline)
+            published = {**self.baseline, "checkedAt": (checked + timedelta(seconds=1)).isoformat()}
+            refresh.write_catalog(live, published)
+            self.assertEqual(refresh.read_baseline(target, live, checked + timedelta(minutes=1)), published)
+            self.assertEqual(refresh.read_baseline(target, live, checked), self.baseline)
+            live.write_bytes(b"unavailable")
+            self.assertEqual(refresh.read_baseline(target, live, checked), self.baseline)
+
 
 if __name__ == "__main__":
     unittest.main()

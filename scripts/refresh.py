@@ -3,6 +3,7 @@ import calendar
 import gzip
 import hashlib
 import json
+import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -212,7 +213,7 @@ def publish(now, rows, pages, seven, seven_complete):
         "products": rows + seven,
     }
     target = ROOT / "data" / "catalog.json.gz"
-    existing = json.loads(gzip.decompress(target.read_bytes())) if target.exists() else {}
+    existing = read_baseline(target, os.environ.get("PYEONTEOL_PREVIOUS_CATALOG"), now)
     for store, fresh in (("이마트24", rows), ("세븐일레븐", seven)):
         if fresh:
             continue
@@ -228,6 +229,24 @@ def publish(now, rows, pages, seven, seven_complete):
     validate_catalog(payload, now.date())
     write_catalog(target, payload)
     print(f"Collected {len(rows)} promotions across {pages} official pages.")
+
+
+def read_baseline(target, previous_path, now):
+    baseline = json.loads(gzip.decompress(target.read_bytes())) if target.exists() else {}
+    if not previous_path:
+        return baseline
+    try:
+        previous = json.loads(gzip.decompress(Path(previous_path).read_bytes()))
+        checked = datetime.fromisoformat(previous["checkedAt"])
+        if not checked.tzinfo or checked > now:
+            raise ValueError("Invalid previous catalog timestamp")
+        if baseline and checked <= datetime.fromisoformat(baseline["checkedAt"]):
+            return baseline
+        validate_catalog(previous, checked.astimezone(SEOUL).date())
+        return previous
+    except (OSError, EOFError, ValueError, KeyError, TypeError) as exc:
+        print(f"Previous published catalog ignored: {exc}", flush=True)
+        return baseline
 
 
 def active_rows(payload, store, day):
