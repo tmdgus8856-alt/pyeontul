@@ -19,6 +19,8 @@ jobs:
       - run: npm test
       - run: npm run build:mobile
       - run: npx cap add ios
+      - name: Describe camera use
+        run: /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 상품 바코드를 읽어 행사 가격을 비교합니다." ios/App/App/Info.plist
       - name: Set app icon
         run: sips -z 1024 1024 icon-512.png --out ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
       - name: Build iOS simulator app
@@ -26,7 +28,7 @@ jobs:
           xcodebuild -version
           xcodebuild -project ios/App/App.xcodeproj -scheme App \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath ios-build CODE_SIGNING_ALLOWED=NO MARKETING_VERSION=0.6.0 build
+            -derivedDataPath ios-build CODE_SIGNING_ALLOWED=NO MARKETING_VERSION=0.7.0 build
       - name: Verify iOS app bundle
         run: |
           app=ios-build/Build/Products/Debug-iphonesimulator/App.app
