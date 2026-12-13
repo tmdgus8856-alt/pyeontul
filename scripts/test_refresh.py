@@ -48,7 +48,7 @@ class CatalogTest(unittest.TestCase):
                 now = datetime(day.year, day.month, day.day, tzinfo=SEOUL)
                 with patch.object(refresh, "ROOT", root), patch.object(refresh, "add_alternatives"):
                     if day == self.day:
-                        refresh.publish(now, [], 0, [], False)
+                        refresh.publish(now, [], 0, [], set(refresh.SEVEN_PROMOTIONS))
                         result = json.loads(gzip.decompress(target.read_bytes()))
                         status = result["sources"]["이마트24"]
                         self.assertEqual(status["state"], "retained")
@@ -56,7 +56,7 @@ class CatalogTest(unittest.TestCase):
                         self.assertTrue(status["sourceChecked"])
                     else:
                         with self.assertRaisesRegex(ValueError, "Empty catalog"):
-                            refresh.publish(now, [], 0, [], False)
+                            refresh.publish(now, [], 0, [], set(refresh.SEVEN_PROMOTIONS))
                         self.assertEqual(json.loads(gzip.decompress(target.read_bytes())), self.baseline)
 
     def test_prefers_newer_valid_published_baseline(self):
@@ -71,6 +71,25 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(refresh.read_baseline(target, live, checked), self.baseline)
             live.write_bytes(b"unavailable")
             self.assertEqual(refresh.read_baseline(target, live, checked), self.baseline)
+
+    def test_partial_seven_refresh_retains_only_incomplete_promotions(self):
+        old = active_rows(self.baseline, "세븐일레븐", self.day)
+        fresh = next(p for p in old if p["promo"] == "1+1")
+        expected = {p["id"] for p in old if p["promo"] == "2+1"}
+        self.assertTrue(expected)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "data/catalog.json.gz"
+            target.parent.mkdir()
+            refresh.write_catalog(target, self.baseline)
+            now = datetime(self.day.year, self.day.month, self.day.day, tzinfo=SEOUL)
+            with patch.object(refresh, "ROOT", root), patch.object(refresh, "add_alternatives"):
+                refresh.publish(now, [], 0, [fresh], {"2+1"})
+            result = json.loads(gzip.decompress(target.read_bytes()))
+            actual = active_rows(result, "세븐일레븐", self.day)
+            self.assertEqual({p["id"] for p in actual}, expected | {fresh["id"]})
+            self.assertTrue(all(p.get("sourceChecked") for p in actual if p["id"] in expected))
+            self.assertEqual(result["sources"]["세븐일레븐"]["state"], "partial")
 
 
 if __name__ == "__main__":

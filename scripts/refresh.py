@@ -25,6 +25,7 @@ SOURCES = {
     "이마트24": "https://emart24.co.kr/goods/event",
 }
 SEOUL = ZoneInfo("Asia/Seoul")
+SEVEN_PROMOTIONS = ("1+1", "2+1", "증정", "할인")
 
 
 def fetch(url):
@@ -113,10 +114,10 @@ def collect_emart(now, pool):
 def collect_seven(now):
     source = SOURCES["세븐일레븐"]
     end = now.date().replace(day=calendar.monthrange(now.year, now.month)[1])
-    rows, complete = {}, True
+    rows, incomplete = {}, set()
 
     def add(doc, tab, promo, url):
-        count = 0
+        initial = len(rows)
         for picture in elements(doc, "pic_product"):
             names = elements(picture, "name")
             price_node = elements(picture, "price")
@@ -145,10 +146,9 @@ def collect_seven(now):
                 "source": url, "start": str(now.date().replace(day=1)), "end": str(end),
                 "periodBasis": "공식 월간 목록",
             }
-            count += 1
-        return count
+        return len(rows) - initial
 
-    for tab, promo in enumerate(("1+1", "2+1", "증정", "할인"), 1):
+    for tab, promo in enumerate(SEVEN_PROMOTIONS, 1):
         url = f"{source}?ptab={tab}"
         try:
             doc = fetch(url)
@@ -158,6 +158,7 @@ def collect_seven(now):
             listed = int(counts[1])
             first = doc.xpath('//*[@id="listUl"]')
             count = add(first[0], tab, promo, url) if first else 0
+            failures = 0
             if count < listed:
                 page_size = 3 if tab == 3 else 10
                 last = 1 + (listed - count + page_size - 1) // page_size
@@ -170,7 +171,6 @@ def collect_seven(now):
                     return fetch(urljoin(url, "listMoreAjax.asp") + "?" + query)
 
                 initial = len(rows)
-                failures = 0
                 with ThreadPoolExecutor(max_workers=4) as pool:
                     requests = [pool.submit(get_page, page) for page in range(2, last + 1)]
                     for request in requests:
@@ -179,12 +179,13 @@ def collect_seven(now):
                         except (ValueError, OSError):
                             failures += 1
                 count += len(rows) - initial
-                complete = complete and count >= listed and not failures
+            if count != listed or failures:
+                incomplete.add(promo)
             print(f"Seven tab {tab}: {count} of {listed} official rows", flush=True)
         except (ValueError, OSError) as exc:
-            complete = False
+            incomplete.add(promo)
             print(f"Seven tab {tab}: {exc}", flush=True)
-    return list(rows.values()), complete
+    return list(rows.values()), incomplete
 
 
 def main():
@@ -196,13 +197,13 @@ def main():
         except (ValueError, OSError, IndexError) as exc:
             print(f"이마트24 official source: {exc}", flush=True)
             rows, pages = [], 0
-        seven, seven_complete = seven_job.result()
-    publish(now, rows, pages, seven, seven_complete)
+        seven, seven_incomplete = seven_job.result()
+    publish(now, rows, pages, seven, seven_incomplete)
 
 
-def publish(now, rows, pages, seven, seven_complete):
+def publish(now, rows, pages, seven, seven_incomplete):
     counts = {"이마트24": len(rows), "세븐일레븐": len(seven)}
-    states = {"이마트24": "synced", "세븐일레븐": "synced" if seven_complete else "partial"}
+    states = {"이마트24": "synced", "세븐일레븐": "partial" if seven_incomplete else "synced"}
     payload = {
         "checkedAt": now.isoformat(timespec="seconds"),
         "sources": {
@@ -214,16 +215,23 @@ def publish(now, rows, pages, seven, seven_complete):
     }
     target = ROOT / "data" / "catalog.json.gz"
     existing = read_baseline(target, os.environ.get("PYEONTEOL_PREVIOUS_CATALOG"), now)
-    for store, fresh in (("이마트24", rows), ("세븐일레븐", seven)):
-        if fresh:
+    for store, needs_fallback in (("이마트24", not rows), ("세븐일레븐", seven_incomplete)):
+        if not needs_fallback:
             continue
-        retained = active_rows(existing, store, now.date())
+        status = existing.get("sources", {}).get(store, {})
+        source_checked = status.get("sourceChecked") or existing.get("checkedAt", "")[:10]
+        fresh_ids = {p["id"] for p in seven}
+        retained = [
+            {**p, "sourceChecked": p.get("sourceChecked") or source_checked}
+            for p in active_rows(existing, store, now.date())
+            if store == "이마트24" or (p["promo"] in seven_incomplete and p["id"] not in fresh_ids)
+        ]
         if retained:
-            status = existing["sources"][store]
-            payload["sources"][store] = {
-                **status, "count": len(retained), "state": "retained",
-                "sourceChecked": status.get("sourceChecked") or existing["checkedAt"][:10],
-            }
+            current = payload["sources"][store]
+            current["state"] = "partial" if current["count"] else "retained"
+            current["count"] += len(retained)
+            if current["state"] == "retained":
+                current["sourceChecked"] = source_checked
             payload["products"].extend(retained)
     add_alternatives(payload, now, fetch, existing)
     validate_catalog(payload, now.date())
