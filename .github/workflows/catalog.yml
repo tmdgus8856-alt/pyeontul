@@ -2,7 +2,7 @@ name: Refresh and publish official catalog
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/catalog.yml', 'scripts/refresh.py', 'scripts/alternatives.py']
+    paths: ['app.js', 'index.html', 'data/releases.json', '.github/workflows/catalog.yml', 'scripts/refresh.py', 'scripts/alternatives.py']
   workflow_dispatch:
   schedule:
     - cron: '23 20 * * *'

@@ -28,7 +28,7 @@ function comparisonLink(url, query, qty) {
   return link.href;
 }
 
-const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
+let today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
 const searchText = p => normalize([p.name, p.store, p.barcode || ''].join(' '));
 let data = [];
 let barcodeKeys = new Map();
@@ -218,7 +218,7 @@ function card(p) {
     <button class="heart" data-save="${escape(p.id)}" aria-label="${escape(p.name)} 찜하기" aria-pressed="${liked}">${liked ? '♥' : '♡'}</button></div>
     ${image ? `<div class="pack"><img src="${image}" alt="" loading="lazy" decoding="async"></div>` : ''}
     ${productThumbnail(p, image)}
-    <h3>${escape(p.name)}</h3><span class="promo">${escape(p.promo)}</span>
+    <h3><button data-open-product="${escape(p.id)}">${escape(p.name)} ↗</button></h3><span class="promo">${escape(p.promo)}</span>
     <div class="price">${p.price > 0 ? won(p.price) : p.referencePrice ? won(p.referencePrice) + ' 참고가' : '매장 가격 확인'}</div>${p.originalPrice > p.price ? `<del class="unit">${won(p.originalPrice)}</del>` : ''}
     ${comparable(p) ? `<div class="unit">행사 적용 개당 약 ${won(unit(p))}</div>
     <div class="total">${state.qty}개 결제액 ${won(total(p, state.qty))}</div>` : `<div class="total">${escape(p.conditions || '행사 조건은 출처에서 확인')}</div>`}
@@ -230,6 +230,171 @@ function card(p) {
     </article>`;
 }
 
+function readList(key) {
+  try {
+    const list = JSON.parse(localStorage.getItem(key));
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+function remember(key, values) {
+  try { localStorage.setItem(key, JSON.stringify(values)); } catch {}
+}
+let recent = readList('pt-recent');
+let notices = readList('pt-notices');
+let releases = [];
+let homeGroups = [];
+const dayNumber = stamp => Date.parse(stamp + 'T00:00:00Z') / 86400000;
+const offerKey = p => JSON.stringify([favoriteKey(p.id), p.start, p.promo, p.conditions || '']);
+const isCurrent = p => (!p.start || p.start <= today) && (!p.end || p.end >= today);
+
+function updateNotices() {
+  const watched = data.filter(p => saved.has(favoriteKey(p.id)) && isCurrent(p));
+  const keys = watched.map(offerKey);
+  const known = new Set(readList('pt-known'));
+  notices = notices.filter(key => keys.includes(key));
+  if (known.size || readList('pt-enabled').length) {
+    for (const key of keys) if (!known.has(key) && !notices.includes(key)) notices.push(key);
+  }
+  remember('pt-known', keys);
+  remember('pt-enabled', [true]);
+  remember('pt-notices', notices);
+}
+
+function rememberProduct(p) {
+  const key = favoriteKey(p.id);
+  recent = [key, ...recent.filter(item => item !== key)].slice(0, 12);
+  remember('pt-recent', recent);
+}
+
+function offerButton(p, note = '') {
+  return `<button class="deal" data-open-product="${escape(p.id)}">
+    <small>${escape(p.store)} · ${escape(p.promo)}</small>
+    <b>${escape(p.name)}</b><span>${escape(note || (p.price ? won(p.price) : '가격 확인'))}</span></button>`;
+}
+
+function renderHighlights() {
+  const panel = el('highlights');
+  if (loading || catalogError) {
+    panel.textContent = loading ? '행사를 불러오는 중…' : '행사 정보를 불러오지 못했어요. 새로고침해 주세요.';
+    return;
+  }
+  const active = data.filter(isCurrent);
+  const byId = new Map(active.map(p => [favoriteKey(p.id), p]));
+  const alerts = active.filter(p => notices.includes(offerKey(p)) && saved.has(favoriteKey(p.id)));
+  const start = dayNumber(today) - (new Date(today).getUTCDay() + 6) % 7;
+  const news = releases.filter(p => dayNumber(p.date) >= start && p.date <= today && https(p.source));
+  const closing = active.filter(p => dayNumber(p.end) - dayNumber(today) <= 3)
+    .sort((a,b) => a.end.localeCompare(b.end));
+  const eligible = active.filter(comparable);
+  const groups = new Map();
+  for (const p of eligible) {
+    const key = identity(p);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, new Map());
+    const group = groups.get(key);
+    if (!group.has(p.store) || unit(p) < unit(group.get(p.store))) group.set(p.store, p);
+  }
+  homeGroups = [...groups.values()].filter(g => g.size === 4)
+    .map(g => [...g.values()].sort((a,b) => unit(a) - unit(b)))
+    .sort((a,b) => (unit(b[3])-unit(b[0])) - (unit(a[3])-unit(a[0])));
+  const seen = new Set();
+  const top = recommendation(eligible).filter(p => {
+    const key = identity(p) || p.id;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).sort((a,b) => {
+    const saving = p => 1 - unit(p) / Math.max(p.price, p.originalPrice || 0);
+    return saving(b) - saving(a);
+  }).slice(0,10);
+  const section = (title, items, empty) => `<h2>${title}</h2>${items.length
+    ? '<div class="rail">' + items.join('') + '</div>' : '<p class="meta">' + empty + '</p>'}`;
+  const viewed = recent.map(key => byId.get(key)).filter(Boolean);
+  panel.innerHTML = section('찜한 상품 행사 시작 알림', alerts.map(p => offerButton(p, p.start + ' 시작')),
+    '앱을 열 때 찜한 상품의 새 행사를 확인해요.') +
+    (alerts.length ? '<button class="chip" id="read-alerts">모두 읽음</button>' : '') +
+    section('오늘의 추천 행사 TOP 10', top.map((p,i) => offerButton(p, (i+1)+'위 · 개당 약 '+won(unit(p)))), '추천 가능한 행사가 없어요.') +
+    '<p class="meta">행사 수량 구매 시 할인율순 · 동일 상품 중복 제외</p>' +
+    section('이번 주 편의점 신상', news.map(p => `<a class="deal" href="${https(p.source)}" target="_blank" rel="noopener"><small>${escape(p.store)} · ${escape(p.date.slice(5))} 출시</small><b>${escape(p.name)}</b><span>출처 보기 ↗</span></a>`), '이번 주 출시일이 확인된 신상을 준비 중이에요.') +
+    '<h2>4사 최저가 비교 · '+homeGroups.length+'종</h2><p class="meta">행사 수량 구매 시 개당 약 · 낮은 가격순</p>' +
+    (homeGroups.length ? '<div class="rail">' + homeGroups.map(group =>
+      `<button class="deal" data-open-product="${escape(group[0].id)}"><b>${escape(group[0].name)}</b>${group.map(p => `<small>${escape(p.store)} · ${escape(p.promo)} · ${won(unit(p))}</small>`).join('')}</button>`).join('') + '</div>' : '<p class="meta">네 곳 모두 비교 가능한 행사가 없어요.</p>') +
+    section('행사 종료 임박', closing.map(p => offerButton(p, p.end.slice(5)+' 종료')), '오늘부터 3일 이내에 종료되는 행사가 없어요.') +
+    section('최근 본 상품', viewed.map(p => offerButton(p)), '상품을 눌러 비교하면 여기에 표시돼요.') +
+    (recent.length ? '<button class="chip" id="clear-recent">기록 삭제</button>' : '');
+}
+
+function openComparison(query, product) {
+  if (product) rememberProduct(product);
+  Object.assign(state, {tab:'all', store:'전체', promo:'전체', limit:32, q:normalize(query)});
+  el('query').value = query;
+  render();
+  window.scrollTo(0,0);
+}
+
+function validBarcode(code) {
+  if (!/^(?:[0-9]{8}|[0-9]{12,13})$/.test(code)) return false;
+  return [...code].reverse().reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10 === 0;
+}
+
+let scanSession = 0;
+let scannerControls;
+function stopCamera() {
+  scanSession++;
+  scannerControls?.stop();
+  scannerControls = null;
+  const video = el('preview');
+  video.srcObject?.getTracks().forEach(track => track.stop());
+  video.srcObject = null;
+}
+function lookupCode(code) {
+  if (!validBarcode(code)) {
+    el('scan-status').textContent = '바코드 숫자를 확인해 주세요.';
+    return;
+  }
+  if (loading || catalogError) {
+    el('scan-status').textContent = loading ? '목록을 불러오는 중이에요. 잠시 뒤 다시 눌러 주세요.' : '목록을 불러오지 못했어요.';
+    return;
+  }
+  const padded = code.length === 12 ? '0' + code : code;
+  const product = data.find(p => isCurrent(p) && p.barcode && String(p.barcode).padStart(13,'0') === padded.padStart(13,'0'));
+  if (!product) {
+    stopCamera();
+    el('scan-status').textContent = '등록된 행사 바코드가 없어요. 상품명으로 검색해 주세요.';
+    return;
+  }
+  el('scanner').close();
+  openComparison(String(product.barcode), product);
+}
+async function startCamera() {
+  stopCamera();
+  const session = scanSession;
+  el('scan-status').textContent = '바코드를 화면 중앙에 맞춰 주세요.';
+  try {
+    if (!window.ZXingBrowser) await new Promise((resolve,reject) => {
+      const script = document.createElement('script');
+      script.src = './data/zxing.min.js';
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.append(script);
+    });
+    if (session !== scanSession) return;
+    const reader = new ZXingBrowser.BrowserMultiFormatOneDReader();
+    const controls = await reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'}},audio:false}, el('preview'), result => {
+      if (session !== scanSession || !result || !validBarcode(result.getText())) return;
+      el('barcode').value = result.getText();
+      lookupCode(result.getText());
+    });
+    if (session !== scanSession) controls.stop();
+    else scannerControls = controls;
+  } catch {
+    if (session === scanSession) {
+      stopCamera();
+      el('scan-status').textContent = '카메라 권한을 확인하거나 번호를 입력해 주세요.';
+    }
+  }
+}
+
 function render() {
   const home = state.tab === 'home';
   el('home').hidden = !home;
@@ -239,7 +404,7 @@ function render() {
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   });
-  if (home) return;
+  if (home) return renderHighlights();
   chips('stores', stores, 'store');
   chips('promos', promos, 'promo');
   const active = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today)
@@ -293,6 +458,7 @@ async function load() {
       };
     });
     indexProducts(data);
+    updateNotices();
     sources = catalog.sources;
     const freshness = {synced: '수집', partial: '일부 수집', secondary: '보조 출처', retained: '이전 확인 자료'};
     const current = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today));
@@ -318,6 +484,29 @@ async function load() {
 }
 
 document.addEventListener('click', event => {
+  const selected = event.target.closest('[data-open-product], .product .pack');
+  if (selected) {
+    const id = selected.dataset.openProduct || selected.closest('.product')?.dataset.productId;
+    const p = data.find(item => item.id === id);
+    if (p) openComparison(p.name, p);
+    return;
+  }
+  if (event.target.closest('[data-scan]')) {
+    el('scanner').showModal();
+    el('barcode').value = '';
+    startCamera();
+    return;
+  }
+  if (event.target.id === 'clear-recent') {
+    recent = [];
+    remember('pt-recent', recent);
+    render();
+  }
+  if (event.target.id === 'read-alerts') {
+    notices = [];
+    remember('pt-notices', notices);
+    render();
+  }
   const filter = event.target.closest('[data-filter]');
   const tab = event.target.closest('[data-tab]');
   const search = event.target.closest('[data-quick-search]');
@@ -353,6 +542,10 @@ document.addEventListener('click', event => {
     const id = favoriteKey(productId);
     if (saved.has(id)) saved.delete(id);
     else saved.add(id);
+    const known = readList('pt-known').filter(key => !data.some(p => favoriteKey(p.id) === id && offerKey(p) === key));
+    if (saved.has(id)) known.push(...data.filter(p => isCurrent(p) && favoriteKey(p.id) === id).map(offerKey));
+    remember('pt-known', known);
+    updateNotices();
     try { localStorage.setItem('pyeontul-saved', JSON.stringify([...saved])); } catch {}
     render();
     document.querySelector(`[data-save="${CSS.escape(productId)}"]`)?.focus({preventScroll: true});
@@ -376,6 +569,23 @@ el('cards').addEventListener('error', event => {
   credit.innerHTML = '';
   card.querySelector('.product-thumbnail').hidden = false;
 }, true);
+el('scanner').addEventListener('close', stopCamera);
+el('restart').addEventListener('click', startCamera);
+el('lookup').addEventListener('submit', event => {
+  event.preventDefault();
+  lookupCode(el('barcode').value.trim());
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (el('scanner').open) el('scanner').close();
+    stopCamera();
+  } else if (!loading) {
+    today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
+    loading = true;
+    catalogError = false;
+    load();
+  }
+});
 el('query').addEventListener('input', event => {
   state.q = normalize(event.target.value);
   state.limit = 32;
@@ -434,6 +644,11 @@ fetch('./sponsor.json').then(response => response.ok ? response.json() : null).t
   el('sponsor').hidden = false;
 }).catch(() => {});
 
+fetch('./data/releases.json').then(response => response.json()).then(items => {
+  if (!Array.isArray(items)) return;
+  releases = items;
+  if (state.tab === 'home') render();
+}).catch(() => {});
 const initial = readComparisonLink(new URL(location.href));
 el('query').value = initial.query;
 el('qty').value = String(initial.qty);
