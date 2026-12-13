@@ -23,3 +23,12 @@ await writeFile(styles, xml.replace(
   '        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>\n' +
   '        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>'
 ));
+
+const manifest = join(android, 'src/main/AndroidManifest.xml');
+const manifestXml = await readFile(manifest, 'utf8');
+if (!manifestXml.includes('android.permission.CAMERA')) {
+  await writeFile(manifest, manifestXml.replace('</manifest>',
+    '    <uses-permission android:name="android.permission.CAMERA" />\\n' +
+    '    <uses-feature android:name="android.hardware.camera" android:required="false" />\\n' +
+    '</manifest>'));
+}
