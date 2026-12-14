@@ -138,14 +138,6 @@ function photoOptions(p) {
   return [...unique.values()];
 }
 
-function photoCredit(p, alternate = false) {
-  const label = p.imageStore || (alternate ? p.store : '');
-  if (!label) return '';
-  const link = https(p.imageSource || (alternate ? p.source : ''));
-  return `<br class="photo-credit"><span class="photo-credit">사진 · ${link
-    ? `<a href="${link}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`
-    : escape(label)}</span>`;
-}
 
 function renderComparison(matches) {
   const box = el('compare');
@@ -174,7 +166,7 @@ function renderComparison(matches) {
     const sorted = [...brands.values()].sort((a, b) => total(a, state.qty) - total(b, state.qty));
     const best = total(sorted[0], state.qty);
     return `<details open><summary>${escape(sorted[0].name)}</summary><ul>${sorted.map(p =>
-      `<li class="${total(p, state.qty) === best ? 'winner' : ''}">${escape(p.store)} · ${won(total(p, state.qty))} · ${escape(p.promo)}${p.sourceKind === 'secondary' ? ' · 보조 출처' : ''}</li>`
+      `<li class="${total(p, state.qty) === best ? 'winner' : ''}">${escape(p.store)} · ${won(total(p, state.qty))} · ${escape(p.promo)}</li>`
     ).join('')}</ul></details>`;
   }).join('');
 }
@@ -221,12 +213,8 @@ function card(p) {
     <h3><button data-open-product="${escape(p.id)}">${escape(p.name)} ↗</button></h3><span class="promo">${escape(p.promo)}</span>
     <div class="price">${p.price > 0 ? won(p.price) : p.referencePrice ? won(p.referencePrice) + ' 참고가' : '매장 가격 확인'}</div>${p.originalPrice > p.price ? `<del class="unit">${won(p.originalPrice)}</del>` : ''}
     ${comparable(p) ? `<div class="unit">행사 적용 개당 약 ${won(unit(p))}</div>
-    <div class="total">${state.qty}개 결제액 ${won(total(p, state.qty))}</div>` : `<div class="total">${escape(p.conditions || '행사 조건은 출처에서 확인')}</div>`}
-    <div class="meta">${p.start && p.end ? `${escape(p.start)} ~ ${escape(p.end)}<br>${escape(p.periodBasis)} · ` : '기간 미공개 · '}
-    <a href="${https(p.source)}" target="_blank" rel="noopener noreferrer">${escape(p.sourceName || '공식 출처')}</a>
-    ${p.priceSource ? `<br><a href="${https(p.priceSource)}" target="_blank" rel="noopener noreferrer">${escape(p.priceLabel)}</a>` : ''}
-    ${p.sourceChecked ? ` · 확인 ${escape(p.sourceChecked)}` : ''}
-    <span class="photo-source">${selectedPhoto ? photoCredit(selectedPhoto, selectedPhoto !== p) : ''}</span></div>
+    <div class="total">${state.qty}개 결제액 ${won(total(p, state.qty))}</div>` : `<div class="total">${escape(p.conditions || '행사 조건은 매장에서 확인')}</div>`}
+    <div class="meta">${p.start && p.end ? `행사 기간 ${escape(p.start.slice(5).replace('-', '.'))} ~ ${escape(p.end.slice(5).replace('-', '.'))}` : '기간 미공개'}</div>
     </article>`;
 }
 
@@ -315,7 +303,7 @@ function renderHighlights() {
     (alerts.length ? '<button class="chip" id="read-alerts">모두 읽음</button>' : '') +
     section('오늘의 추천 행사 TOP 10', top.map((p,i) => offerButton(p, (i+1)+'위 · 개당 약 '+won(unit(p)))), '추천 가능한 행사가 없어요.') +
     '<p class="meta">행사 수량 구매 시 할인율순 · 동일 상품 중복 제외</p>' +
-    section('이번 주 편의점 신상', news.map(p => `<a class="deal" href="${https(p.source)}" target="_blank" rel="noopener"><small>${escape(p.store)} · ${escape(p.date.slice(5))} 출시</small><b>${escape(p.name)}</b><span>출처 보기 ↗</span></a>`), '이번 주 출시일이 확인된 신상을 준비 중이에요.') +
+    section('이번 주 편의점 신상', news.map(p => `<article class="deal"><small>${escape(p.store)} · ${escape(p.date.slice(5))} 출시</small><b>${escape(p.name)}</b></article>`), '이번 주 출시일이 확인된 신상을 준비 중이에요.') +
     '<h2>4사 최저가 비교 · '+homeGroups.length+'종</h2><p class="meta">행사 수량 구매 시 개당 약 · 낮은 가격순</p>' +
     (homeGroups.length ? '<div class="rail">' + homeGroups.map(group =>
       `<button class="deal" data-open-product="${escape(group[0].id)}"><b>${escape(group[0].name)}</b>${group.map(p => `<small>${escape(p.store)} · ${escape(p.promo)} · ${won(unit(p))}</small>`).join('')}</button>`).join('') + '</div>' : '<p class="meta">네 곳 모두 비교 가능한 행사가 없어요.</p>') +
@@ -426,7 +414,7 @@ function render() {
   if (state.sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   el('count').textContent = loading ? '행사 불러오는 중' : `행사 상품 ${list.length.toLocaleString('ko-KR')}개`;
   const empty = catalogError ? '행사 정보를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.'
-    : sources[state.store]?.state === 'unavailable' ? '이 브랜드의 공식 행사 데이터는 아직 연결되지 않았습니다.'
+    : sources[state.store]?.state === 'unavailable' ? '현재 표시할 행사가 없어요.'
     : '해당하는 행사 상품이 없습니다.';
   el('cards').innerHTML = list.length ? list.slice(0, state.limit).map(card).join('')
     : loading ? '' : `<div class="empty">${empty}</div>`;
@@ -460,19 +448,6 @@ async function load() {
     indexProducts(data);
     updateNotices();
     sources = catalog.sources;
-    const freshness = {synced: '수집', partial: '일부 수집', secondary: '보조 출처', retained: '이전 확인 자료'};
-    const current = data.filter(p => (!p.start || p.start <= today) && (!p.end || p.end >= today));
-    const checked = new Intl.DateTimeFormat('ko-KR', {
-      timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short',
-    }).format(new Date(catalog.checkedAt));
-    el('sources').innerHTML = Object.entries(sources).map(([brand, status]) => {
-      const records = current.filter(p => p.store === brand);
-      const count = records.length;
-      const photoCount = records.filter(p => p.image).length;
-      return `<li><a href="${https(status.url)}" target="_blank" rel="noopener noreferrer">${escape(brand)}</a> · ${count
-        ? `${freshness[status.state] || '수집'} ${count}건 · 사진 연결 ${photoCount}건 · ${escape(status.sourceChecked || checked)}`
-        : status.count ? '행사 기간 종료 · 새 목록 확인 중' : '목록 미연동'}</li>`;
-    }).join('');
   } catch (error) {
     console.warn('Could not load the official catalog', error);
     data = [];
@@ -559,14 +534,11 @@ el('cards').addEventListener('error', event => {
   const product = data.find(p => p.id === card?.dataset.productId);
   if (!product) return;
   const next = photoOptions(product)[0];
-  const credit = card.querySelector('.photo-source');
   if (next) {
-    credit.innerHTML = photoCredit(next, next !== product);
     image.src = next.image;
     return;
   }
   image.closest('.pack')?.remove();
-  credit.innerHTML = '';
   card.querySelector('.product-thumbnail').hidden = false;
 }, true);
 el('scanner').addEventListener('close', stopCamera);
