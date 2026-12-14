@@ -287,11 +287,16 @@ def add_alternatives(payload, now, fetch_page, existing):
     official = [p for p in payload["products"] if p.get("sourceKind") != "secondary"]
     payload["products"] = official[:]
     for store in ALTERNATIVES:
+        previous = [p for p in active_rows(existing, store, now.date())
+                    if p.get("sourceKind") == "secondary"]
         try:
             rows, status = collect(store, now.date(), fetch_page, official)
+            if not rows:
+                raise ValueError("Empty promotion list")
+            if any((p.get("sourceChecked") or "") > status["sourceChecked"] for p in previous):
+                raise ValueError("Source verification date moved backwards")
         except (ValueError, OSError) as exc:
-            rows = [p for p in active_rows(existing, store, now.date())
-                    if p.get("sourceKind") == "secondary"]
+            rows = previous
             status = dict(existing.get("sources", {}).get(store, {}))
             if rows:
                 status.update(state="retained", count=len(rows))

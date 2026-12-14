@@ -38,6 +38,33 @@ class CatalogTest(unittest.TestCase):
             for store in ALTERNATIVES:
                 self.assertEqual(payload["sources"][store]["state"], expected)
 
+    def test_secondary_snapshot_guard(self):
+        for case in ("empty", "older", "same", "expired"):
+            day = self.after_expiry if case == "expired" else self.day
+            now = datetime.combine(day, datetime.min.time(), tzinfo=SEOUL)
+            payload = {"products": [], "sources": {}}
+
+            def collect(store, today, fetch, official):
+                rows = active_rows(self.baseline, store, today)
+                status = self.baseline["sources"][store].copy()
+                if case in ("empty", "expired"):
+                    return [], dict(status, count=0)
+                if case == "older":
+                    checked = date.fromisoformat(status["sourceChecked"]) - timedelta(days=1)
+                    return [dict(p, sourceChecked=str(checked)) for p in rows], dict(status, sourceChecked=str(checked))
+                return rows, status
+
+            with patch.object(refresh, "collect", collect):
+                add_alternatives(payload, now, None, self.baseline)
+            for store in ALTERNATIVES:
+                with self.subTest(case=case, store=store):
+                    expected = {"same": "secondary", "expired": "unavailable"}.get(case, "retained")
+                    status = payload["sources"][store]
+                    self.assertEqual(status["state"], expected)
+                    actual = [p for p in payload["products"] if p["store"] == store]
+                    self.assertEqual(actual, active_rows(self.baseline, store, day))
+                    self.assertEqual(status["count"], len(actual))
+
     def test_emart_outage_keeps_only_in_period_snapshot(self):
         for day in (self.day, self.after_expiry):
             with TemporaryDirectory() as directory:
