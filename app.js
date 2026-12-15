@@ -28,7 +28,33 @@ function comparisonLink(url, query, qty) {
   return link.href;
 }
 
-let today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
+const seoulDate = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'});
+let today = seoulDate.format(new Date());
+let refreshTimer;
+
+function nextRefreshDelay(now) {
+  const midnight = Date.parse(seoulDate.format(now) + 'T00:00:00+09:00') + 86400000;
+  return Math.min(midnight - now.getTime(), 3600000);
+}
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  if (document.hidden) return;
+  refreshTimer = setTimeout(refreshVisibleCatalog, nextRefreshDelay(new Date()));
+}
+
+function refreshVisibleCatalog() {
+  if (document.hidden) return;
+  const day = seoulDate.format(new Date());
+  const changed = day !== today;
+  today = day;
+  scheduleRefresh();
+  if (changed) render();
+  if (loading) return;
+  loading = true;
+  catalogError = false;
+  load();
+}
 const searchText = p => normalize([p.name, p.store, p.barcode || ''].join(' '));
 let data = [];
 let barcodeKeys = new Map();
@@ -551,11 +577,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (el('scanner').open) el('scanner').close();
     stopCamera();
-  } else if (!loading) {
-    today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
-    loading = true;
-    catalogError = false;
-    load();
+    clearTimeout(refreshTimer);
+  } else {
+    refreshVisibleCatalog();
   }
 });
 el('query').addEventListener('input', event => {
@@ -629,3 +653,4 @@ if (initial.query) state.tab = 'all';
 state.qty = initial.qty;
 render();
 load();
+scheduleRefresh();

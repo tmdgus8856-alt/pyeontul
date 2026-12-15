@@ -28,3 +28,19 @@ assert.equal(new URL(url).searchParams.get('q'), '칠성사이다제로 500ml');
 assert.equal(run(`readComparisonLink(new URL(${JSON.stringify(url)})).qty`), 3);
 assert.equal(run("readComparisonLink(new URL('https://example.com/?qty=99')).qty"), 1);
 console.log('Product identity, offer math, conditional exclusions, recommendation and share links passed.');
+
+assert.equal(vm.runInContext("nextRefreshDelay(new Date('2026-12-31T14:59:59.500Z'))", sandbox), 500);
+assert.equal(vm.runInContext("nextRefreshDelay(new Date('2026-12-31T15:00:00Z'))", sandbox), 3600000);
+vm.runInContext(`{
+  const calls = [];
+  const RealDate = Date;
+  Date = class extends RealDate { constructor() { super('2026-12-31T15:00:00Z'); } };
+  today = '2026-12-31';
+  loading = false;
+  scheduleRefresh = () => {};
+  render = () => calls.push(rows.filter(isCurrent).length);
+  load = () => calls.push('fetch');
+  refreshVisibleCatalog();
+  if (today !== '2027-01-01' || calls.join() !== rows.filter(p => p.start <= today && p.end >= today).length + ',fetch') throw Error('Expired offers at midnight');
+  Date = RealDate;
+}`, sandbox);
