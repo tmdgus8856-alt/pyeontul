@@ -62,6 +62,7 @@ let photosByProduct = new Map();
 let productKeys = new WeakMap();
 const failedPhotos = new Set();
 let catalogError = false;
+let retryCatalog = false;
 let loading = true;
 let sources = {};
 let saved = new Set();
@@ -460,7 +461,10 @@ async function load() {
     const catalog = gzip
       ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
       : JSON.parse(new TextDecoder().decode(bytes));
-    data = catalog.products.map(product => {
+    if (!Array.isArray(catalog.products) || !catalog.products.length || !catalog.sources) {
+      throw new Error('Incomplete catalog');
+    }
+    const next = catalog.products.map(product => {
       const photo = photos.get(`${product.store}:${normalize(product.name)}`);
       const reference = prices?.[product.id];
       const hasReference = !product.price && reference?.month === product.start?.slice(0, 7)
@@ -471,13 +475,18 @@ async function load() {
         ...(hasReference && {referencePrice: reference.price, priceSource: reference.source, priceLabel: reference.label}),
       };
     });
-    indexProducts(data);
-    updateNotices();
+    indexProducts(next);
+    data = next;
     sources = catalog.sources;
+    retryCatalog = false;
+    catalogError = false;
+    updateNotices();
   } catch (error) {
     console.warn('Could not load the official catalog', error);
-    data = [];
-    catalogError = true;
+    retryCatalog = true;
+    data = data.filter(isCurrent);
+    indexProducts(data);
+    catalogError = !data.length;
   } finally {
     loading = false;
     render();
@@ -572,6 +581,9 @@ el('restart').addEventListener('click', startCamera);
 el('lookup').addEventListener('submit', event => {
   event.preventDefault();
   lookupCode(el('barcode').value.trim());
+});
+window.addEventListener('online', () => {
+  if (retryCatalog && !loading) refreshVisibleCatalog();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {

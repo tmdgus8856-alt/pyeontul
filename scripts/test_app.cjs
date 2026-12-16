@@ -44,3 +44,19 @@ vm.runInContext(`{
   if (today !== '2027-01-01' || calls.join() !== rows.filter(p => p.start <= today && p.end >= today).length + ',fetch') throw Error('Expired offers at midnight');
   Date = RealDate;
 }`, sandbox);
+
+const offline = vm.createContext({Intl, Date, URL, rows, document: {addEventListener() {}},
+  fetch: async () => { throw Error('offline'); }});
+vm.runInContext(app.slice(0, app.indexOf("el('cards').addEventListener")), offline);
+vm.runInContext(`(async () => {
+  render = () => {};
+  data = rows;
+  today = rows.map(p => p.start).sort().pop();
+  const active = rows.filter(isCurrent);
+  await load();
+  if (!retryCatalog || catalogError || !active.length || data.length !== active.length ||
+      data.some((p, i) => p !== active[i])) throw Error('Lost valid offers offline');
+  today = '9999-12-31';
+  await load();
+  if (!catalogError || data.length) throw Error('Expired offers retained offline');
+})()`, offline).catch(error => { console.error(error); process.exitCode = 1; });
