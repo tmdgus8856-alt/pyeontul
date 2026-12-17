@@ -5,7 +5,9 @@ on:
     paths: ['app.js', 'index.html', 'data/releases.json', '.github/workflows/catalog.yml', 'scripts/refresh.py', 'scripts/alternatives.py']
   workflow_dispatch:
   schedule:
+    # Daily 05:23 KST. On the first of each month retry late feeds at 10:23 and 16:23 KST.
     - cron: '23 20 * * *'
+    - cron: '23 1,7 1 * *'
 permissions:
   contents: read
 concurrency:
