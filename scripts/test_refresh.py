@@ -1,6 +1,7 @@
 import gzip
 import json
 import unittest
+from threading import Barrier
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -17,6 +18,25 @@ class CatalogTest(unittest.TestCase):
         cls.baseline = json.loads(gzip.decompress((ROOT / "data/catalog.json.gz").read_bytes()))
         cls.day = date.fromisoformat(cls.baseline["checkedAt"][:10])
         cls.after_expiry = max(date.fromisoformat(p["end"]) for p in cls.baseline["products"]) + timedelta(days=1)
+
+    def test_seven_landing_failures_are_concurrent_and_isolated(self):
+        barrier = Barrier(len(refresh.SEVEN_PROMOTIONS), timeout=5)
+
+        def outage(url):
+            barrier.wait()
+            raise OSError("timeout")
+
+        with patch.object(refresh, "fetch", outage):
+            rows, failed = refresh.collect_seven(datetime.fromisoformat(self.baseline["checkedAt"]))
+        self.assertEqual(rows, [])
+        self.assertEqual(failed, set(refresh.SEVEN_PROMOTIONS))
+
+    def test_empty_response_is_retried_then_handled(self):
+        with patch.object(refresh, "urlopen") as request, patch.object(refresh.time, "sleep"):
+            request.return_value.__enter__.return_value.read.return_value = b""
+            with self.assertRaisesRegex(ValueError, "Unreadable"):
+                refresh.fetch(refresh.SOURCES["세븐일레븐"])
+            self.assertEqual(request.call_count, 3)
 
     def test_current_catalog(self):
         validate_catalog(self.baseline, self.day)

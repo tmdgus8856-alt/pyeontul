@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from lxml import html
+from lxml.etree import ParserError
 
 from alternatives import ALTERNATIVES, collect
 
@@ -33,7 +34,9 @@ def fetch(url):
         try:
             with urlopen(Request(url, headers={"User-Agent": "Pyeonteol catalog refresh"}), timeout=20) as response:
                 return html.fromstring(response.read().decode("utf-8"))
-        except OSError:
+        except (OSError, ParserError, UnicodeDecodeError) as exc:
+            if attempt == 2 and not isinstance(exc, OSError):
+                raise ValueError("Unreadable promotion response") from exc
             if attempt == 2:
                 raise
             time.sleep(2 ** attempt)
@@ -148,10 +151,16 @@ def collect_seven(now):
             }
         return len(rows) - initial
 
+    # Fetch only the four landing pages concurrently. Process pagination
+    # one tab at a time to keep the existing four-request limit.
+    with ThreadPoolExecutor(max_workers=len(SEVEN_PROMOTIONS)) as pool:
+        landing = {tab: pool.submit(fetch, f"{source}?ptab={tab}")
+                   for tab in range(1, len(SEVEN_PROMOTIONS) + 1)}
+
     for tab, promo in enumerate(SEVEN_PROMOTIONS, 1):
         url = f"{source}?ptab={tab}"
         try:
-            doc = fetch(url)
+            doc = landing[tab].result()
             counts = re.search(r'intTotalCount\s*=\s*"(\d+)"', "".join(doc.xpath("//script/text()")))
             if not counts:
                 raise ValueError(f"Missing official total for tab {tab}")
