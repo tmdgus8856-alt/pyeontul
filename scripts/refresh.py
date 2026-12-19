@@ -210,7 +210,29 @@ def main():
     publish(now, rows, pages, seven, seven_incomplete)
 
 
+def supplement_seven(now, existing, seven, incomplete):
+    """Use a newer official snapshot only for tabs the live job could not finish."""
+    path = ROOT / "scripts/seven.json.gz"
+    if not incomplete or not path.exists():
+        return seven, incomplete
+    snapshot = json.loads(gzip.decompress(path.read_bytes()))
+    checked = datetime.fromisoformat(snapshot["checkedAt"])
+    if checked > now or checked.strftime("%Y-%m") != now.strftime("%Y-%m"):
+        return seven, incomplete
+    if existing.get("checkedAt") and checked <= datetime.fromisoformat(existing["checkedAt"]):
+        return seven, incomplete
+    ids = {p["id"] for p in seven}
+    extra = [{**p, "sourceChecked": str(checked.date())}
+             for p in active_rows(snapshot, "세븐일레븐", now.date())
+             if p["promo"] in incomplete and p["id"] not in ids
+             and p["source"].startswith(SOURCES["세븐일레븐"] + "?ptab=")]
+    return seven + extra, incomplete - set(snapshot["complete"])
+
+
 def publish(now, rows, pages, seven, seven_incomplete):
+    target = ROOT / "data" / "catalog.json.gz"
+    existing = read_baseline(target, os.environ.get("PYEONTEOL_PREVIOUS_CATALOG"), now)
+    seven, seven_incomplete = supplement_seven(now, existing, seven, seven_incomplete)
     counts = {"이마트24": len(rows), "세븐일레븐": len(seven)}
     states = {"이마트24": "synced", "세븐일레븐": "partial" if seven_incomplete else "synced"}
     payload = {
@@ -222,8 +244,6 @@ def publish(now, rows, pages, seven, seven_incomplete):
         },
         "products": rows + seven,
     }
-    target = ROOT / "data" / "catalog.json.gz"
-    existing = read_baseline(target, os.environ.get("PYEONTEOL_PREVIOUS_CATALOG"), now)
     for store, needs_fallback in (("이마트24", not rows), ("세븐일레븐", seven_incomplete)):
         if not needs_fallback:
             continue

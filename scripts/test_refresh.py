@@ -38,6 +38,23 @@ class CatalogTest(unittest.TestCase):
                 refresh.fetch(refresh.SOURCES["세븐일레븐"])
             self.assertEqual(request.call_count, 3)
 
+    def test_official_snapshot_limits(self):
+        rows = active_rows(self.baseline, "세븐일레븐", self.day)
+        now = datetime.fromisoformat(self.baseline["checkedAt"])
+        promo = rows[0]["promo"]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            refresh.write_catalog(root / "scripts/seven.json.gz", dict(self.baseline, complete=[promo]))
+            with patch.object(refresh, "ROOT", root):
+                result, failed = refresh.supplement_seven(now, {}, rows[:1], {promo})
+                self.assertEqual(result[0], rows[0])
+                self.assertEqual([p["id"] for p in result], [p["id"] for p in rows if p["promo"] == promo])
+                self.assertFalse(failed)
+                for when, baseline in [(now, self.baseline), (now - timedelta(days=1), {}),
+                                       (now + timedelta(days=32), {})]:
+                    self.assertEqual(refresh.supplement_seven(when, baseline, [], {promo}), ([], {promo}))
+
     def test_current_catalog(self):
         validate_catalog(self.baseline, self.day)
 
