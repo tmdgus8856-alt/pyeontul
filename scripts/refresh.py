@@ -165,6 +165,8 @@ def collect_seven(now):
             if not counts:
                 raise ValueError(f"Missing official total for tab {tab}")
             listed = int(counts[1])
+            if not listed:
+                raise ValueError(f"Empty official total for tab {tab}")
             first = doc.xpath('//*[@id="listUl"]')
             count = add(first[0], tab, promo, url) if first else 0
             failures = 0
@@ -262,6 +264,14 @@ def publish(now, rows, pages, seven, seven_incomplete):
             if current["state"] == "retained":
                 current["sourceChecked"] = source_checked
             payload["products"].extend(retained)
+    # A single recent tab must not make older retained offers look current.
+    dates = [p.setdefault("sourceChecked", str(now.date())) for p in payload["products"]
+             if p["store"] == "세븐일레븐"]
+    if dates:
+        latest = max(dates)
+        payload["sources"]["세븐일레븐"].update(
+            sourceChecked=min(dates), latestChecked=latest,
+            olderCount=sum(day < latest for day in dates))
     add_alternatives(payload, now, fetch, existing)
     validate_catalog(payload, now.date())
     write_catalog(target, payload)

@@ -55,6 +55,26 @@ class CatalogTest(unittest.TestCase):
                                        (now + timedelta(days=32), {})]:
                     self.assertEqual(refresh.supplement_seven(when, baseline, [], {promo}), ([], {promo}))
 
+    def test_zero_seven_totals_keep_only_active_offers(self):
+        doc = refresh.html.fromstring('<html><script>intTotalCount = "0"</script></html>')
+        now = datetime.fromisoformat(self.baseline["checkedAt"])
+        with patch.object(refresh, "fetch", return_value=doc):
+            rows, failed = refresh.collect_seven(now)
+        self.assertEqual(rows, [])
+        self.assertEqual(failed, set(refresh.SEVEN_PROMOTIONS))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "data/catalog.json.gz"
+            target.parent.mkdir()
+            refresh.write_catalog(target, self.baseline)
+            with patch.object(refresh, "ROOT", root), patch.object(refresh, "add_alternatives"):
+                refresh.publish(now, [], 0, rows, failed)
+            result = json.loads(gzip.decompress(target.read_bytes()))
+            status = result["sources"]["세븐일레븐"]
+            self.assertEqual(status["state"], "retained")
+            self.assertEqual(status["count"], len(active_rows(self.baseline, "세븐일레븐", self.day)))
+            self.assertEqual(status["olderCount"], 0)
+
     def test_current_catalog(self):
         validate_catalog(self.baseline, self.day)
 
