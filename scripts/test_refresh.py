@@ -75,6 +75,17 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(status["count"], len(active_rows(self.baseline, "세븐일레븐", self.day)))
             self.assertEqual(status["olderCount"], 0)
 
+    def test_emart_truncated_page_cannot_replace_catalog(self):
+        doc = refresh.html.fromstring(
+            '<html><script>const pageLength = "20"; const totalCount = "3217";</script>'
+            '<body><div class="itemWrap"></div></body></html>')
+        self.assertEqual(refresh.emart_page_counts(doc), (3217, 20))
+        with patch.object(refresh, "fetch", return_value=doc):
+            with self.assertRaisesRegex(ValueError, "Incomplete Emart page 1"):
+                refresh.collect_emart(datetime.fromisoformat(self.baseline["checkedAt"]), None)
+        with self.assertRaisesRegex(ValueError, "totalCount"):
+            refresh.emart_page_counts(refresh.html.fromstring("<html></html>"))
+
     def test_current_catalog(self):
         validate_catalog(self.baseline, self.day)
 

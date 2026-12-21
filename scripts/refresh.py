@@ -51,14 +51,34 @@ def amount(node, cls):
     return int(re.sub(r"\D", "", matches[0].text_content())) if matches else None
 
 
+def emart_page_counts(doc):
+    script = " ".join(doc.xpath("//script/text()"))
+    values = []
+    for field in ("totalCount", "pageLength"):
+        match = re.search(rf'\bconst\s+{field}\s*=\s*["\']?(\d+)["\']?\s*;', script)
+        if not match or not int(match[1]):
+            raise ValueError(f"Missing or empty Emart {field}")
+        values.append(int(match[1]))
+    return tuple(values)
+
+
 def collect_emart(now, pool):
     source = SOURCES["이마트24"]
     end = now.date().replace(day=calendar.monthrange(now.year, now.month)[1])
     url, rows, seen, page = source, {}, set(), 1
     pending = {}
+    expected = None
     while url:
         doc = pending.pop(page).result() if page in pending else fetch(url)
+        counts = emart_page_counts(doc)
+        if expected is not None and counts != expected:
+            raise ValueError("Emart totals changed during collection")
+        expected = counts
+        total, size = counts
+        # Official totals count cards before duplicate SKU removal.
         cards = elements(doc, "itemWrap")
+        if len(cards) != min(size, total - (page - 1) * size):
+            raise ValueError(f"Incomplete Emart page {page}")
         if not cards:
             raise ValueError(f"No promotion cards on page {page}")
         page_ids = []
@@ -102,7 +122,7 @@ def collect_emart(now, pool):
             higher_pages = [link for link in doc.xpath('//a[@href]/@href')
                             if urlsplit(link).path == '/goods/event'
                             and int(parse_qs(urlsplit(link).query).get("page", ["0"])[0]) > page]
-            if higher_pages:
+            if higher_pages or page * size < total:
                 raise ValueError(f"Missing next page after page {page}")
             break
         if page >= 500:
