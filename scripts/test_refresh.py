@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import refresh
+import alternatives
 from datetime import date, datetime, timedelta
 
 from refresh import ALTERNATIVES, ROOT, SEOUL, active_rows, add_alternatives, validate_catalog
@@ -85,6 +86,24 @@ class CatalogTest(unittest.TestCase):
                 refresh.collect_emart(datetime.fromisoformat(self.baseline["checkedAt"]), None)
         with self.assertRaisesRegex(ValueError, "totalCount"):
             refresh.emart_page_counts(refresh.html.fromstring("<html></html>"))
+
+    def test_secondary_source_requires_matching_calendar_year(self):
+        for store in ALTERNATIVES:
+            page = refresh.html.fromstring(
+                f'<main data-promo-month-end="2026-12-31"><h1>{store} 12월 행사 상품</h1>'
+                f'<p>12월 1일~31일 · 0개 · {store} 공식 기준 (12월 22일 확인)</p></main>')
+            def read(year):
+                return alternatives.collect(store, date(year, 12, 22), lambda _: page, [])
+            self.assertEqual(read(2026)[1]["sourceChecked"], "2026-12-22")
+            for year in (2025, 2027):
+                with self.assertRaisesRegex(ValueError, "year or end"):
+                    read(year)
+            page.set("data-promo-month-end", "2026-12-30")
+            with self.assertRaisesRegex(ValueError, "year or end"):
+                read(2026)
+            del page.attrib["data-promo-month-end"]
+            with self.assertRaisesRegex(ValueError, "Missing or ambiguous"):
+                read(2026)
 
     def test_current_catalog(self):
         validate_catalog(self.baseline, self.day)

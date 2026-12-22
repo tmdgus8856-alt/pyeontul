@@ -29,10 +29,17 @@ def collect(store, today, fetch, official_rows):
     summaries = doc.xpath('//p[contains(.,"공식 기준")]/text()')
     period = re.search(r"(\d+)월\s*(\d+)일\s*[~–]\s*(\d+)일", " ".join(summaries))
     confirmed = re.search(r"\((\d+)월\s*(\d+)일 확인\)", " ".join(summaries))
-    if not period or not confirmed or f"{today.month}월" not in heading:
+    # The visible dates omit the year. Never relabel a cached annual listing.
+    ends = doc.xpath("//@data-promo-month-end")
+    if len(ends) != 1:
+        raise ValueError("Missing or ambiguous promotion end date")
+    end = date.fromisoformat(ends[0])
+    if not period or not confirmed or not re.search(rf"(?<!\d){today.month}월", heading):
         raise ValueError("Missing current promotion month or source verification date")
     month, first, last = map(int, period.groups())
-    start, end = date(today.year, month, first), date(today.year, month, last)
+    if end != date(today.year, month, last):
+        raise ValueError("Promotion year or end date mismatch")
+    start = date(end.year, month, first)
     verified = date(today.year, *map(int, confirmed.groups()))
     if not start <= today <= end or not start <= verified <= today:
         raise ValueError("Promotion period or verification date is out of range")
