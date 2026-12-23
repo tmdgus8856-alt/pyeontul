@@ -27,6 +27,11 @@ def collect(store, today, fetch, official_rows):
     doc = fetch(url)
     heading = doc.xpath("string(//h1)")
     summaries = doc.xpath('//p[contains(.,"공식 기준")]/text()')
+    # A redirect can return a valid, current listing for a different store.
+    brands = re.findall(r"\b(CU|GS25)\s+공식\s+기준", " ".join(summaries), re.I)
+    if (not re.match(rf"^\s*{re.escape(store)}\b", heading, re.I)
+            or [brand.upper() for brand in brands] != [store]):
+        raise ValueError("Promotion store mismatch")
     period = re.search(r"(\d+)월\s*(\d+)일\s*[~–]\s*(\d+)일", " ".join(summaries))
     confirmed = re.search(r"\((\d+)월\s*(\d+)일 확인\)", " ".join(summaries))
     # The visible dates omit the year. Never relabel a cached annual listing.

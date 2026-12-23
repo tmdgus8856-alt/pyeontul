@@ -87,6 +87,17 @@ class CatalogTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "totalCount"):
             refresh.emart_page_counts(refresh.html.fromstring("<html></html>"))
 
+    def test_secondary_wrong_store_rejected_before_parsing_products(self):
+        for heading, summary in (("GS25", "CU"), ("CU", "GS25"), ("GS25", "GS25"), ("CU", "CU")):
+            page = refresh.html.fromstring(
+                f'<h1>{heading} 12월 행사 상품</h1><p>{summary} 공식 기준</p>')
+            for store in ALTERNATIVES:
+                if heading == summary == store:
+                    continue
+                with self.subTest(store=store, heading=heading, summary=summary):
+                    with self.assertRaisesRegex(ValueError, "store mismatch"):
+                        alternatives.collect(store, self.day, lambda _: page, [])
+
     def test_secondary_source_requires_matching_calendar_year(self):
         for store in ALTERNATIVES:
             page = refresh.html.fromstring(
