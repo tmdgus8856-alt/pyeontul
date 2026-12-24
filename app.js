@@ -450,6 +450,27 @@ function render() {
 
 }
 
+let acceptedCatalogTime = 0;
+
+function validateRefresh(catalog) {
+  const timestamp = Date.parse(catalog.checkedAt);
+  if (!Number.isFinite(timestamp) || timestamp < acceptedCatalogTime) {
+    throw new Error('Outdated catalog');
+  }
+  if (!Array.isArray(catalog.products) || !catalog.products.length || !catalog.sources) {
+    throw new Error('Incomplete catalog');
+  }
+  const counts = new Map(stores.slice(1).map(store => [store, 0]));
+  for (const p of catalog.products) {
+    if (!counts.has(p.store) || !p.start || !p.end) throw new Error('Invalid offer');
+    counts.set(p.store, counts.get(p.store) + 1);
+  }
+  for (const [store, count] of counts) {
+    if (catalog.sources[store]?.count !== count) throw new Error('Incomplete store data');
+  }
+  return timestamp;
+}
+
 async function load() {
   try {
     const [response, photos, prices] = await Promise.all([
@@ -461,9 +482,7 @@ async function load() {
     const catalog = gzip
       ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
       : JSON.parse(new TextDecoder().decode(bytes));
-    if (!Array.isArray(catalog.products) || !catalog.products.length || !catalog.sources) {
-      throw new Error('Incomplete catalog');
-    }
+    const timestamp = validateRefresh(catalog);
     const next = catalog.products.map(product => {
       const photo = photos.get(`${product.store}:${normalize(product.name)}`);
       const reference = prices?.[product.id];
@@ -477,6 +496,7 @@ async function load() {
     });
     indexProducts(next);
     data = next;
+    acceptedCatalogTime = timestamp;
     sources = catalog.sources;
     retryCatalog = false;
     catalogError = false;

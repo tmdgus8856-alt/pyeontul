@@ -60,3 +60,17 @@ vm.runInContext(`(async () => {
   await load();
   if (!catalogError || data.length) throw Error('Expired offers retained offline');
 })()`, offline).catch(error => { console.error(error); process.exitCode = 1; });
+
+const catalog = JSON.parse(gunzipSync(readFileSync(resolve(root, 'data/catalog.json.gz'))));
+const validateRefresh = vm.runInContext('validateRefresh', sandbox);
+const checked = validateRefresh(catalog);
+vm.runInContext('acceptedCatalogTime = ' + checked, sandbox);
+assert.equal(validateRefresh(catalog), checked);
+assert.throws(() => validateRefresh({...catalog, checkedAt: new Date(checked - 1000).toISOString()}), /Outdated/);
+assert.throws(() => validateRefresh({...catalog, checkedAt: null}), /Outdated/);
+for (const store of Object.keys(catalog.sources)) {
+  const products = catalog.products.filter(p => p.store !== store);
+  assert.throws(() => validateRefresh({...catalog, products}), /Incomplete store/);
+  const sources = {...catalog.sources, [store]: {count: 0, state: 'unavailable'}};
+  assert.equal(validateRefresh({...catalog, products, sources}), checked);
+}
