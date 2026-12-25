@@ -49,6 +49,7 @@ const offline = vm.createContext({Intl, Date, URL, rows, document: {addEventList
   fetch: async () => { throw Error('offline'); }});
 vm.runInContext(app.slice(0, app.indexOf("el('cards').addEventListener")), offline);
 vm.runInContext(`(async () => {
+  scheduleRefresh = () => {};
   render = () => {};
   data = rows;
   today = rows.map(p => p.start).sort().pop();
@@ -74,3 +75,21 @@ for (const store of Object.keys(catalog.sources)) {
   const sources = {...catalog.sources, [store]: {count: 0, state: 'unavailable'}};
   assert.equal(validateRefresh({...catalog, products, sources}), checked);
 }
+
+const rollover = vm.createContext({Intl, Date, URL, rows, document: {addEventListener() {}}});
+vm.runInContext(app.slice(0, app.indexOf("el('cards').addEventListener")), rollover);
+vm.runInContext(`{
+  data = rows;
+  loading = false;
+  today = rows.map(p => p.end).sort().pop();
+  if (awaitingOffers()) throw Error('Final day hidden too early');
+  const midnight = new Date(Date.parse(today + 'T00:00:00+09:00') + 86400000);
+  today = seoulDate.format(midnight);
+  const panel = {};
+  document.getElementById = () => panel;
+  renderHighlights();
+  if (!panel.innerHTML.includes('data-retry-offers') || nextRefreshDelay(midnight) !== 600000)
+    throw Error('Missing rollover recovery');
+  data = [];
+  if (awaitingOffers()) throw Error('Network error confused with expired offers');
+}`, rollover);

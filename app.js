@@ -32,9 +32,18 @@ const seoulDate = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'});
 let today = seoulDate.format(new Date());
 let refreshTimer;
 
+function awaitingOffers() {
+  return data.length > 0 && data.every(p => p.end && p.end < today);
+}
+
+function pendingOffersMessage() {
+  return '<div class="empty" role="status">새 행사를 기다리고 있어요. 앱을 열어 두면 10분마다 다시 확인해요.<br>' +
+    '<button type="button" class="chip" data-retry-offers>지금 다시 확인</button></div>';
+}
+
 function nextRefreshDelay(now) {
   const midnight = Date.parse(seoulDate.format(now) + 'T00:00:00+09:00') + 86400000;
-  return Math.min(midnight - now.getTime(), 3600000);
+  return Math.min(midnight - now.getTime(), awaitingOffers() ? 600000 : 3600000);
 }
 
 function scheduleRefresh() {
@@ -293,6 +302,10 @@ function renderHighlights() {
     panel.textContent = loading ? '행사를 불러오는 중…' : '행사 정보를 불러오지 못했어요. 새로고침해 주세요.';
     return;
   }
+  if (awaitingOffers()) {
+    panel.innerHTML = pendingOffersMessage();
+    return;
+  }
   const active = data.filter(isCurrent);
   const byId = new Map(active.map(p => [favoriteKey(p.id), p]));
   const alerts = active.filter(p => notices.includes(offerKey(p)) && saved.has(favoriteKey(p.id)));
@@ -444,7 +457,7 @@ function render() {
     : sources[state.store]?.state === 'unavailable' ? '현재 표시할 행사가 없어요.'
     : '해당하는 행사 상품이 없습니다.';
   el('cards').innerHTML = list.length ? list.slice(0, state.limit).map(card).join('')
-    : loading ? '' : `<div class="empty">${empty}</div>`;
+    : loading ? '' : awaitingOffers() ? pendingOffersMessage() : `<div class="empty">${empty}</div>`;
   el('more').hidden = list.length <= state.limit;
   el('share').hidden = !state.q || state.tab !== 'all' || !list.length;
 
@@ -500,7 +513,7 @@ async function load() {
     sources = catalog.sources;
     retryCatalog = false;
     catalogError = false;
-    updateNotices();
+    if (!awaitingOffers()) updateNotices();
   } catch (error) {
     console.warn('Could not load the official catalog', error);
     retryCatalog = true;
@@ -509,11 +522,19 @@ async function load() {
     catalogError = !data.length;
   } finally {
     loading = false;
+    scheduleRefresh();
     render();
   }
 }
 
 document.addEventListener('click', event => {
+  if (event.target.closest('[data-retry-offers]')) {
+    if (!loading) {
+      refreshVisibleCatalog();
+      render();
+    }
+    return;
+  }
   const selected = event.target.closest('[data-open-product], .product .pack');
   if (selected) {
     const id = selected.dataset.openProduct || selected.closest('.product')?.dataset.productId;
@@ -575,7 +596,7 @@ document.addEventListener('click', event => {
     const known = readList('pt-known').filter(key => !data.some(p => favoriteKey(p.id) === id && offerKey(p) === key));
     if (saved.has(id)) known.push(...data.filter(p => isCurrent(p) && favoriteKey(p.id) === id).map(offerKey));
     remember('pt-known', known);
-    updateNotices();
+    if (!awaitingOffers()) updateNotices();
     try { localStorage.setItem('pyeontul-saved', JSON.stringify([...saved])); } catch {}
     render();
     document.querySelector(`[data-save="${CSS.escape(productId)}"]`)?.focus({preventScroll: true});
