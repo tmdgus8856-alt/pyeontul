@@ -36,6 +36,12 @@ function awaitingOffers() {
   return data.length > 0 && data.every(p => p.end && p.end < today);
 }
 
+function pendingStores() {
+  if (!data.length) return [];
+  const active = new Set(data.filter(isCurrent).map(p => p.store));
+  return stores.slice(1).filter(store => !active.has(store));
+}
+
 function pendingOffersMessage() {
   return '<div class="empty" role="status">새 행사를 기다리고 있어요. 앱을 열어 두면 10분마다 다시 확인해요.<br>' +
     '<button type="button" class="chip" data-retry-offers>지금 다시 확인</button></div>';
@@ -43,7 +49,7 @@ function pendingOffersMessage() {
 
 function nextRefreshDelay(now) {
   const midnight = Date.parse(seoulDate.format(now) + 'T00:00:00+09:00') + 86400000;
-  return Math.min(midnight - now.getTime(), awaitingOffers() ? 600000 : 3600000);
+  return Math.min(midnight - now.getTime(), pendingStores().length ? 600000 : 3600000);
 }
 
 function scheduleRefresh() {
@@ -338,6 +344,7 @@ function renderHighlights() {
   const section = (title, items, empty) => `<h2>${title}</h2>${items.length
     ? '<div class="rail">' + items.join('') + '</div>' : '<p class="meta">' + empty + '</p>'}`;
   const viewed = recent.map(key => byId.get(key)).filter(Boolean);
+  const pending = pendingStores();
   panel.innerHTML = section('찜한 상품 행사 시작 알림', alerts.map(p => offerButton(p, p.start + ' 시작')),
     '앱을 열 때 찜한 상품의 새 행사를 확인해요.') +
     (alerts.length ? '<button class="chip" id="read-alerts">모두 읽음</button>' : '') +
@@ -346,7 +353,9 @@ function renderHighlights() {
     section('이번 주 편의점 신상', news.map(p => `<article class="deal"><small>${escape(p.store)} · ${escape(p.date.slice(5))} 출시</small><b>${escape(p.name)}</b></article>`), '이번 주 출시일이 확인된 신상을 준비 중이에요.') +
     '<h2>4사 최저가 비교 · '+homeGroups.length+'종</h2><p class="meta">행사 수량 구매 시 개당 약 · 낮은 가격순</p>' +
     (homeGroups.length ? '<div class="rail">' + homeGroups.map(group =>
-      `<button class="deal" data-open-product="${escape(group[0].id)}"><b>${escape(group[0].name)}</b>${group.map(p => `<small>${escape(p.store)} · ${escape(p.promo)} · ${won(unit(p))}</small>`).join('')}</button>`).join('') + '</div>' : '<p class="meta">네 곳 모두 비교 가능한 행사가 없어요.</p>') +
+      `<button class="deal" data-open-product="${escape(group[0].id)}"><b>${escape(group[0].name)}</b>${group.map(p => `<small>${escape(p.store)} · ${escape(p.promo)} · ${won(unit(p))}</small>`).join('')}</button>`).join('') + '</div>' : pending.length
+        ? `<p class="meta" role="status">${pending.join(' · ')} 행사 업데이트를 기다리고 있어요.</p>`
+        : '<p class="meta">네 곳 모두 비교 가능한 행사가 없어요.</p>') +
     section('행사 종료 임박', closing.map(p => offerButton(p, p.end.slice(5)+' 종료')), '오늘부터 3일 이내에 종료되는 행사가 없어요.') +
     section('최근 본 상품', viewed.map(p => offerButton(p)), '상품을 눌러 비교하면 여기에 표시돼요.') +
     (recent.length ? '<button class="chip" id="clear-recent">기록 삭제</button>' : '');
@@ -457,7 +466,7 @@ function render() {
     : sources[state.store]?.state === 'unavailable' ? '현재 표시할 행사가 없어요.'
     : '해당하는 행사 상품이 없습니다.';
   el('cards').innerHTML = list.length ? list.slice(0, state.limit).map(card).join('')
-    : loading ? '' : awaitingOffers() ? pendingOffersMessage() : `<div class="empty">${empty}</div>`;
+    : loading ? '' : (awaitingOffers() || pendingStores().includes(state.store)) ? pendingOffersMessage() : `<div class="empty">${empty}</div>`;
   el('more').hidden = list.length <= state.limit;
   el('share').hidden = !state.q || state.tab !== 'all' || !list.length;
 

@@ -93,3 +93,16 @@ vm.runInContext(`{
   data = [];
   if (awaitingOffers()) throw Error('Network error confused with expired offers');
 }`, rollover);
+
+vm.runInContext(`{
+  today = rows.map(p => p.start).sort().pop();
+  const noon = new Date(today + 'T12:00:00+09:00');
+  for (const store of stores.slice(1)) {
+    data = rows.filter(p => p.store !== store);
+    if (awaitingOffers() || pendingStores().join() !== store || nextRefreshDelay(noon) !== 600000)
+      throw Error('Missing partial recovery: ' + store);
+  }
+  data = rows;
+  if (pendingStores().length || nextRefreshDelay(noon) !== 3600000)
+    throw Error('Normal refresh interval not restored');
+}`, rollover);
