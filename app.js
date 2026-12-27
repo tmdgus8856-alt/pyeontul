@@ -43,13 +43,14 @@ function pendingStores() {
 }
 
 function pendingOffersMessage() {
-  return '<div class="empty" role="status">새 행사를 기다리고 있어요. 앱을 열어 두면 10분마다 다시 확인해요.<br>' +
+  const message = catalogError ? '행사 정보를 불러오지 못했어요.' : '새 행사를 기다리고 있어요.';
+  return '<div class="empty" role="status">' + message + ' 앱을 열어 두면 10분마다 다시 확인해요.<br>' +
     '<button type="button" class="chip" data-retry-offers>지금 다시 확인</button></div>';
 }
 
 function nextRefreshDelay(now) {
   const midnight = Date.parse(seoulDate.format(now) + 'T00:00:00+09:00') + 86400000;
-  return Math.min(midnight - now.getTime(), pendingStores().length ? 600000 : 3600000);
+  return Math.min(midnight - now.getTime(), retryCatalog || pendingStores().length ? 600000 : 3600000);
 }
 
 function scheduleRefresh() {
@@ -304,11 +305,11 @@ function offerButton(p, note = '') {
 
 function renderHighlights() {
   const panel = el('highlights');
-  if (loading || catalogError) {
-    panel.textContent = loading ? '행사를 불러오는 중…' : '행사 정보를 불러오지 못했어요. 새로고침해 주세요.';
+  if (loading) {
+    panel.textContent = '행사를 불러오는 중…';
     return;
   }
-  if (awaitingOffers()) {
+  if (catalogError || awaitingOffers()) {
     panel.innerHTML = pendingOffersMessage();
     return;
   }
@@ -462,11 +463,10 @@ function render() {
   if (state.sort === 'price') list.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
   if (state.sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   el('count').textContent = loading ? '행사 불러오는 중' : `행사 상품 ${list.length.toLocaleString('ko-KR')}개`;
-  const empty = catalogError ? '행사 정보를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.'
-    : sources[state.store]?.state === 'unavailable' ? '현재 표시할 행사가 없어요.'
+  const empty = sources[state.store]?.state === 'unavailable' ? '현재 표시할 행사가 없어요.'
     : '해당하는 행사 상품이 없습니다.';
   el('cards').innerHTML = list.length ? list.slice(0, state.limit).map(card).join('')
-    : loading ? '' : (awaitingOffers() || pendingStores().includes(state.store)) ? pendingOffersMessage() : `<div class="empty">${empty}</div>`;
+    : loading ? '' : (catalogError || awaitingOffers() || pendingStores().includes(state.store)) ? pendingOffersMessage() : `<div class="empty">${empty}</div>`;
   el('more').hidden = list.length <= state.limit;
   el('share').hidden = !state.q || state.tab !== 'all' || !list.length;
 

@@ -57,9 +57,14 @@ vm.runInContext(`(async () => {
   await load();
   if (!retryCatalog || catalogError || !active.length || data.length !== active.length ||
       data.some((p, i) => p !== active[i])) throw Error('Lost valid offers offline');
+  const noon = new Date('2027-01-01T12:00:00+09:00');
+  if (nextRefreshDelay(noon) !== 600000) throw Error('Slow offline retry');
   today = '9999-12-31';
   await load();
   if (!catalogError || data.length) throw Error('Expired offers retained offline');
+  if (nextRefreshDelay(noon) !== 600000 || !pendingOffersMessage().includes('data-retry-offers'))
+    throw Error('No recovery after expiry');
+  if (nextRefreshDelay(new Date('2026-12-31T14:59:59Z')) !== 1000) throw Error('Retry missed midnight');
 })()`, offline).catch(error => { console.error(error); process.exitCode = 1; });
 
 const catalog = JSON.parse(gunzipSync(readFileSync(resolve(root, 'data/catalog.json.gz'))));
