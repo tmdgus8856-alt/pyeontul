@@ -45,7 +45,7 @@ vm.runInContext(`{
   Date = RealDate;
 }`, sandbox);
 
-const offline = vm.createContext({Intl, Date, URL, rows, document: {addEventListener() {}},
+const offline = vm.createContext({AbortController, setTimeout, clearTimeout, Intl, Date, URL, rows, document: {addEventListener() {}},
   fetch: async () => { throw Error('offline'); }});
 vm.runInContext(app.slice(0, app.indexOf("el('cards').addEventListener")), offline);
 vm.runInContext(`(async () => {
@@ -111,3 +111,26 @@ vm.runInContext(`{
   if (pendingStores().length || nextRefreshDelay(noon) !== 3600000)
     throw Error('Normal refresh interval not restored');
 }`, rollover);
+
+const stalled = vm.createContext({
+  Intl, Date, URL, AbortController, document: {addEventListener() {}},
+  setTimeout(callback, delay) {
+    assert.equal(delay, 30000);
+    queueMicrotask(callback);
+    return 1;
+  },
+  clearTimeout() {},
+  fetch: (url, {signal}) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(Error('timeout')));
+  }),
+});
+vm.runInContext(app.slice(0, app.indexOf("el('cards').addEventListener")), stalled);
+const watchdog = setTimeout(() => { throw Error('Catalog still loading'); }, 2000);
+vm.runInContext(`(async () => {
+  let scheduled = false;
+  scheduleRefresh = () => { scheduled = true; };
+  render = () => {};
+  loading = true;
+  await load();
+  if (loading || !retryCatalog || !catalogError || !scheduled) throw Error('Timeout recovery failed');
+})()`, stalled).then(() => clearTimeout(watchdog));

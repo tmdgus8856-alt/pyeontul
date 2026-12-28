@@ -222,18 +222,18 @@ function productThumbnail(product, hidden) {
   </div>`;
 }
 
-async function loadPrices() {
+async function loadPrices(signal) {
   try {
-    const response = await fetch('./data/prices.json', {cache: 'no-cache'});
+    const response = await fetch('./data/prices.json', {cache: 'no-cache', signal});
     return response.ok ? await response.json() : {};
   } catch {
     return {};
   }
 }
 
-async function loadPhotos() {
+async function loadPhotos(signal) {
   try {
-    const response = await fetch('./data/photos.json', {cache: 'no-cache'});
+    const response = await fetch('./data/photos.json', {cache: 'no-cache', signal});
     if (!response.ok) return new Map();
     const entries = await response.json();
     if (!Array.isArray(entries)) return new Map();
@@ -493,13 +493,20 @@ function validateRefresh(catalog) {
   return timestamp;
 }
 
+async function catalogBytes(signal) {
+  const response = await fetch('./data/catalog.json.gz?v=0.5.9', {cache: 'no-cache', signal});
+  if (!response.ok || !response.body) throw new Error(response.status);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 async function load() {
+  const controller = new AbortController();
+  const {signal} = controller;
+  const timeout = setTimeout(() => controller.abort(), 30000);
   try {
-    const [response, photos, prices] = await Promise.all([
-      fetch('./data/catalog.json.gz?v=0.5.9', {cache: 'no-cache'}), loadPhotos(), loadPrices(),
+    const [bytes, photos, prices] = await Promise.all([
+      catalogBytes(signal), loadPhotos(signal), loadPrices(signal),
     ]);
-    if (!response.ok || !response.body) throw new Error(response.status);
-    const bytes = new Uint8Array(await response.arrayBuffer());
     const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
     const catalog = gzip
       ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
@@ -530,6 +537,8 @@ async function load() {
     indexProducts(data);
     catalogError = !data.length;
   } finally {
+    clearTimeout(timeout);
+    controller.abort();
     loading = false;
     scheduleRefresh();
     render();
