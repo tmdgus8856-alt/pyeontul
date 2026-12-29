@@ -286,6 +286,14 @@ function updateNotices() {
   if (known.size || readList('pt-enabled').length) {
     for (const key of keys) if (!known.has(key) && !notices.includes(key)) notices.push(key);
   }
+  // A temporary gap in a store feed must not restart an already seen offer.
+  const activeIds = new Set(watched.map(p => favoriteKey(p.id)));
+  for (const key of known) {
+    try {
+      const entry = JSON.parse(key);
+      if (Array.isArray(entry) && saved.has(entry[0]) && !activeIds.has(entry[0])) keys.push(key);
+    } catch { /* Ignore damaged local history. */ }
+  }
   remember('pt-known', keys);
   remember('pt-enabled', [true]);
   remember('pt-notices', notices);

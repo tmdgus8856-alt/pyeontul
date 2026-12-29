@@ -134,3 +134,31 @@ vm.runInContext(`(async () => {
   await load();
   if (loading || !retryCatalog || !catalogError || !scheduled) throw Error('Timeout recovery failed');
 })()`, stalled).then(() => clearTimeout(watchdog));
+
+const storage = new Map();
+const alerts = vm.createContext({Intl, Date, URL, rows, document: {addEventListener() {}},
+  localStorage: {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value)}});
+vm.runInContext(app.slice(0, app.indexOf("el('cards').addEventListener")), alerts);
+vm.runInContext(`{
+  today = rows.map(p => p.start).sort().pop();
+  for (const store of stores.slice(1)) {
+    const item = rows.find(p => p.store === store && isCurrent(p));
+    saved = new Set([favoriteKey(item.id)]);
+    data = [item];
+    updateNotices();
+    notices = [];
+    data = rows.filter(p => p.store !== store);
+    updateNotices();
+    data = [item];
+    updateNotices();
+    if (notices.length) throw Error('Duplicate after recovery: ' + store);
+    const prior = JSON.parse(offerKey(item));
+    prior[1] = '2000-01-01';
+    remember('pt-known', [JSON.stringify(prior)]);
+    updateNotices();
+    if (notices.length !== 1 || notices[0] !== offerKey(item)) throw Error('Missing new offer');
+    saved.clear();
+    updateNotices();
+    if (readList('pt-known').length || notices.length) throw Error('Unsaved offer retained');
+  }
+}`, alerts);
