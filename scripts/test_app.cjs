@@ -74,6 +74,22 @@ vm.runInContext('acceptedCatalogTime = ' + checked, sandbox);
 assert.equal(validateRefresh(catalog), checked);
 assert.throws(() => validateRefresh({...catalog, checkedAt: new Date(checked - 1000).toISOString()}), /Outdated/);
 assert.throws(() => validateRefresh({...catalog, checkedAt: null}), /Outdated/);
+// Preserve actual records and advance only the publication clock.
+
+for (const store of Object.keys(catalog.sources)) {
+  const row = catalog.products.find(p => p.store === store);
+  if (!row) continue;
+  const boundary = Date.parse(row.end + 'T00:00:00+09:00') + 86400000;
+  const sources = Object.fromEntries(Object.keys(catalog.sources).map(name =>
+    [name, {...catalog.sources[name], count: Number(store === name)}]));
+  const snapshot = {products: [row], sources, checkedAt: new Date(boundary - 1).toISOString()};
+  assert.equal(validateRefresh(snapshot), boundary - 1);
+  assert.throws(() => validateRefresh({...snapshot, checkedAt: new Date(boundary).toISOString()}), /Invalid offer/);
+  console.log(store, row.end, 'KST expiry passed');
+  for (const end of ['2027-02-29', '2027-1-1', '2027-01-01T00:00:00Z']) {
+    assert.throws(() => validateRefresh({...snapshot, products: [{...row, end}]}), /Invalid offer/);
+  }
+}
 for (const store of Object.keys(catalog.sources)) {
   const products = catalog.products.filter(p => p.store !== store);
   assert.throws(() => validateRefresh({...catalog, products}), /Incomplete store/);

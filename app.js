@@ -490,9 +490,21 @@ function validateRefresh(catalog) {
   if (!Array.isArray(catalog.products) || !catalog.products.length || !catalog.sources) {
     throw new Error('Incomplete catalog');
   }
+  // Validate the publication day, even when opening a cached catalog later.
+  const published = seoulDate.format(new Date(timestamp));
+  const dates = new Set();
+  function validDay(value) {
+    if (dates.has(value)) return true;
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const day = new Date(value + 'T00:00:00Z');
+    if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== value) return false;
+    dates.add(value);
+    return true;
+  }
   const counts = new Map(stores.slice(1).map(store => [store, 0]));
   for (const p of catalog.products) {
-    if (!counts.has(p.store) || !p.start || !p.end) throw new Error('Invalid offer');
+    if (!counts.has(p.store) || !validDay(p.start) || !validDay(p.end)
+        || p.start > published || published > p.end) throw new Error('Invalid offer');
     counts.set(p.store, counts.get(p.store) + 1);
   }
   for (const [store, count] of counts) {
