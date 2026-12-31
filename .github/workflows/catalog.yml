@@ -6,6 +6,11 @@ on:
   workflow_dispatch:
   schedule:
     # Daily 05:23 KST. On the first of each month retry late feeds at 10:23 and 16:23 KST.
+    # UTC 15:07, 16:07 and 18:07 on the last day = 00:07, 01:07, 03:07 KST on day 1.
+    - cron: '7 15,16,18 31 1,3,5,7,8,10,12 *'
+    - cron: '7 15,16,18 30 4,6,9,11 *'
+    # Also refresh on Feb 29 KST in leap years.
+    - cron: '7 15,16,18 28,29 2 *'
     - cron: '23 20 * * *'
     - cron: '23 1,7 1 * *'
 permissions:
