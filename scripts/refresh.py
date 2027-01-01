@@ -251,6 +251,24 @@ def supplement_seven(now, existing, seven, incomplete):
     return seven + extra, incomplete - set(snapshot["complete"])
 
 
+def report_coverage(payload):
+    lines = [f"### 행사 수집 현황 {payload['checkedAt']}", "",
+             "| 브랜드 | 건수 | 수집 상태 |", "|---|---:|---|"]
+    for store in SOURCES:
+        status = payload["sources"][store]
+        count, state = status["count"], status["state"]
+        lines.append(f"| {store} | {count} | {state} |")
+        if not count or state not in {"synced", "secondary"}:
+            print(f"::warning title=행사 수집 점검::{store} {count}건 ({state})")
+    lines.extend(["", "secondary는 보조 출처입니다. 수집 상태와 공식 원문 검증은 별개입니다.", ""])
+    report = "\n".join(lines)
+    print(report)
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write(report)
+
+
 def publish(now, rows, pages, seven, seven_incomplete):
     target = ROOT / "data" / "catalog.json.gz"
     existing = read_baseline(target, os.environ.get("PYEONTEOL_PREVIOUS_CATALOG"), now)
@@ -293,9 +311,10 @@ def publish(now, rows, pages, seven, seven_incomplete):
             sourceChecked=min(dates), latestChecked=latest,
             olderCount=sum(day < latest for day in dates))
     add_alternatives(payload, now, fetch, existing)
+    report_coverage(payload)
     validate_catalog(payload, now.date())
     write_catalog(target, payload)
-    print(f"Collected {len(rows)} promotions across {pages} official pages.")
+    print(f"Collected {len(rows)} Emart promotions across {pages} official pages.")
 
 
 def read_baseline(target, previous_path, now):
