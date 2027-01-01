@@ -229,7 +229,7 @@ def main():
             print(f"이마트24 official source: {exc}", flush=True)
             rows, pages = [], 0
         seven, seven_incomplete = seven_job.result()
-    publish(now, rows, pages, seven, seven_incomplete)
+    publish(now, rows, pages, seven, seven_incomplete, report=True)
 
 
 def supplement_seven(now, existing, seven, incomplete):
@@ -269,7 +269,7 @@ def report_coverage(payload):
             summary.write(report)
 
 
-def publish(now, rows, pages, seven, seven_incomplete):
+def publish(now, rows, pages, seven, seven_incomplete, *, report=False):
     target = ROOT / "data" / "catalog.json.gz"
     existing = read_baseline(target, os.environ.get("PYEONTEOL_PREVIOUS_CATALOG"), now)
     seven, seven_incomplete = supplement_seven(now, existing, seven, seven_incomplete)
@@ -311,7 +311,8 @@ def publish(now, rows, pages, seven, seven_incomplete):
             sourceChecked=min(dates), latestChecked=latest,
             olderCount=sum(day < latest for day in dates))
     add_alternatives(payload, now, fetch, existing)
-    report_coverage(payload)
+    if report:
+        report_coverage(payload)
     validate_catalog(payload, now.date())
     write_catalog(target, payload)
     print(f"Collected {len(rows)} Emart promotions across {pages} official pages.")
