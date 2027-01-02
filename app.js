@@ -519,19 +519,49 @@ async function catalogBytes(signal) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-async function load() {
-  const controller = new AbortController();
-  const {signal} = controller;
-  const timeout = setTimeout(() => controller.abort(), 30000);
+async function latestCatalog(signal) {
+  const key = './data/catalog.json.gz';
+  let cache, backup, backupTime = 0;
   try {
-    const [bytes, photos, prices] = await Promise.all([
-      catalogBytes(signal), loadPhotos(signal), loadPrices(signal),
-    ]);
+    cache = await caches.open('pt-validated-catalog-v1');
+    const response = await cache.match(key);
+    if (response) {
+      const prior = await response.json();
+      const time = validateRefresh(prior);
+      if (prior.products.some(isCurrent)) {
+        backup = prior;
+        backupTime = time;
+      }
+    }
+  } catch { /* Storage may be unavailable or damaged. */ }
+  try {
+    const bytes = await catalogBytes(signal);
     const gzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
     const catalog = gzip
       ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
       : JSON.parse(new TextDecoder().decode(bytes));
     const timestamp = validateRefresh(catalog);
+    if (timestamp < backupTime) throw Error('Catalog rollback');
+    if (cache && timestamp > backupTime && catalog.products.some(isCurrent)) {
+      try {
+        await cache.put(key, new Response(JSON.stringify(catalog)));
+      } catch { /* A full cache must not block online use. */ }
+    }
+    return {catalog, timestamp, recovered: false};
+  } catch (error) {
+    if (!backup) throw error;
+    return {catalog: backup, timestamp: backupTime, recovered: true};
+  }
+}
+
+async function load() {
+  const controller = new AbortController();
+  const {signal} = controller;
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    const [{catalog, timestamp, recovered}, photos, prices] = await Promise.all([
+      latestCatalog(signal), loadPhotos(signal), loadPrices(signal),
+    ]);
     const next = catalog.products.map(product => {
       const photo = photos.get(`${product.store}:${normalize(product.name)}`);
       const reference = prices?.[product.id];
@@ -543,11 +573,11 @@ async function load() {
         ...(hasReference && {referencePrice: reference.price, priceSource: reference.source, priceLabel: reference.label}),
       };
     });
-    indexProducts(next);
-    data = next;
+    data = recovered ? next.filter(isCurrent) : next;
+    indexProducts(data);
     acceptedCatalogTime = timestamp;
     sources = catalog.sources;
-    retryCatalog = false;
+    retryCatalog = recovered;
     catalogError = false;
     if (!awaitingOffers()) updateNotices();
   } catch (error) {

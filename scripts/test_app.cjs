@@ -178,3 +178,21 @@ vm.runInContext(`{
     if (readList('pt-known').length || notices.length) throw Error('Unsaved offer retained');
   }
 }`, alerts);
+
+// Restart with an older server response, then lose connectivity at expiry.
+(async () => {
+  let stored;
+  const cache = {match: async () => stored?.clone(), put: async (_, response) => { stored = response; }};
+  const context = vm.createContext({Intl, Date, URL, Response, TextDecoder, document: {addEventListener() {}},
+    caches: {open: async () => cache}, raw: Buffer.from(JSON.stringify(catalog))});
+  vm.runInContext(app.slice(0, app.indexOf("el('cards').addEventListener")), context);
+  const check = code => vm.runInContext(code, context);
+  check("today = seoulDate.format(new Date(" + checked + ")); catalogBytes = async () => raw");
+  assert.equal((await check('latestCatalog()')).recovered, false);
+  context.raw = Buffer.from(JSON.stringify({...catalog, checkedAt: new Date(checked - 1000).toISOString()}));
+  assert.equal((await check('latestCatalog()')).recovered, true);
+  check("catalogBytes = async () => { throw Error('offline'); }");
+  assert.equal((await check('latestCatalog()')).timestamp, checked);
+  check("today = '9999-12-31'");
+  await assert.rejects(check('latestCatalog()'), /offline/);
+})().catch(error => { console.error(error); process.exitCode = 1; });
